@@ -132,7 +132,7 @@ async function run(file) {
     const now = performance.now(), swing = Darts.median(throws.map(t => Darts.measure(t).swing));
     S = { throws, crop, q: Darts.quality(samples, { fps, slow: swing > .45 }), samples, evs, info: { fps, exact: !!ff?.pts, step, swing, coarse: samples.length, fine: total, dup, bad, roi: fineRoi, paintMs, sec: { load: (tLoad - T0) / 1000, coarse: (tCoarse - tLoad) / 1000, fine: (now - tCoarse) / 1000 } } };
     if (found.length > 3) S.q.push(`找到 ${found.length} 鏢，只分析前三鏢。`);
-    $('took').textContent = `這次分析花了 ${Math.round((now - T0) / 1000)} 秒（下載工具 ${Math.round((tLoad - T0) / 1000)} 秒、分析 ${Math.round((now - tLoad) / 1000)} 秒）。`; cur = 0; ph = 'rel'; $('out').hidden = true; show('review'); renderAll(); scrollTo(0, 0); countOnce();
+    $('took').textContent = `這次分析花了 ${Math.round((now - T0) / 1000)} 秒（下載工具 ${Math.round((tLoad - T0) / 1000)} 秒、分析 ${Math.round((now - tLoad) / 1000)} 秒）。`; cur = 0; ph = 'rel'; $('out').hidden = true; $('vout').hidden = true; show('review'); renderAll(); scrollTo(0, 0); countOnce();
   } catch (e) {
     if (e instanceof Stop) return; if (!(e instanceof Bad)) console.error(e);
     $('failMsg').textContent = e instanceof Bad ? e.message : '分析時發生問題，請再試一次。如果手機記憶體不足，請先關掉其他 App。'; show('fail');
@@ -153,6 +153,7 @@ async function view(i) {
   h.hidden = ph !== 'rel'; g.fillStyle = '#000'; g.fillRect(0, 0, h.width, h.height); g.drawImage(img, x, y, sw, sh, 0, 0, h.width, h.height);
 }
 function renderAll() {
+  const act = document.activeElement, key = act?.dataset?.i !== undefined ? `#throws [data-i="${act.dataset.i}"]` : act?.dataset?.k ? `#phases [data-k="${act.dataset.k}"]` : ''; // 重畫後把鍵盤焦點放回原本的按鈕
   const ms = S.throws.map(Darts.measure), notes = Darts.comments(ms, S.throws.every(t => t.ok)), th = S.throws[cur];
   $('quality').innerHTML = S.q.map(() => '<div class="warn"></div>').join(''); [...$('quality').children].forEach((e, i) => e.textContent = S.q[i]);
   $('throws').innerHTML = S.throws.map((_, i) => `<button class="tab" style="--c:${Draw.COL[i]}" aria-pressed="${i === cur}" data-i="${i}"><i class="dot"></i>第 ${i + 1} 鏢</button>`).join('');
@@ -165,6 +166,8 @@ function renderAll() {
   const [lo, hi] = limits(); $('prev').disabled = th.idx[ph] <= lo; $('next').disabled = th.idx[ph] >= hi;
   $('pos').textContent = `${PH[ph]}：第 ${th.idx[ph] + 1} 格，共 ${th.frames.length} 格。` + (th.idx[ph] >= hi && ph !== 'rel' ? `再往後就是${ph === 'set' ? '回拉' : '放鏢'}了，要先調${ph === 'set' ? '回拉' : '放鏢'}。` : th.idx[ph] >= hi ? '已經是最後一格。' : th.idx[ph] <= lo && ph !== 'set' ? `再往前就是${ph === 'rel' ? '回拉' : '架鏢'}了，要先調${ph === 'rel' ? '回拉' : '架鏢'}。` : '');
   $('ok').disabled = !!th.ok; $('ok').textContent = th.ok ? `第 ${cur + 1} 鏢的放鏢點已確認` : `第 ${cur + 1} 鏢就是在這一格放鏢`; $('ok').hidden = ph !== 'rel';
+  const all = S.throws.every(t => t.ok); $('ok').classList.toggle('main', !all); $('mk').classList.toggle('main', all && $('vout').hidden); // 主按鈕跟著步驟走：先確認，再做影片
+  if (key) document.querySelector(key)?.focus({ preventScroll: true });
   view(th.idx[ph]);
 }
 let cmpTimer = 0, cmpUrl = '';
@@ -174,7 +177,7 @@ function setIdx(i) {
   if (ph === 'rel' && th.idx.rel !== i) th.ok = false; th.idx[ph] = i; renderAll();
 }
 async function makeVideo() {
-  if (busy) return; busy = true; $('mk').disabled = true; $('out').hidden = false; $('vout').hidden = true; $('mkbar').hidden = false; $('mkmsg').textContent = '製作中，請讓這個畫面保持開著。'; $('out').scrollIntoView({ behavior: 'smooth' });
+  if (busy) return; busy = true; $('mk').disabled = true; $('out').hidden = false; $('vout').hidden = true; $('mkbar').hidden = false; $('mkmsg').textContent = '製作中，請讓這個畫面保持開著。'; $('mk').classList.remove('main'); $('out').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   let rec, stream;
   try {
     const cv = document.createElement('canvas'); cv.width = 720; cv.height = 1280; const c = cv.getContext('2d'), st = S, ms = st.throws.map(Darts.measure);
@@ -200,7 +203,7 @@ async function makeVideo() {
     $('res').src = u; $('dlv').href = u; $('dlv').download = `飛鏢動作分析.${ext}`; $('vout').hidden = false; $('mkbar').hidden = true; $('mkmsg').textContent = ext === 'mp4' ? '完成了。' : '完成了。這個瀏覽器做出來的是 WebM 格式，有些 App 可能打不開。';
     const f = new File([blob], `dart-analysis.${ext}`, { type: base }), can = navigator.canShare?.({ files: [f] }); $('share').hidden = !can; $('share').onclick = () => navigator.share({ files: [f] }).catch(() => {});
   } catch (e) { if (!(e instanceof Bad)) console.error(e); $('mkbar').hidden = true; $('mkmsg').textContent = e instanceof Bad ? e.message : '影片製作失敗，請再試一次。'; }
-  finally { stream?.getTracks().forEach(t => t.stop()); busy = false; $('mk').disabled = false; }
+  finally { stream?.getTracks().forEach(t => t.stop()); busy = false; $('mk').disabled = false; if (S) renderAll(); }
 }
 // 使用人數：每台裝置第一次分析成功時加 1，只送出「加 1」這件事。計數服務連不上時就不顯示，不影響分析
 const COUNTER = 'https://abacus.jasoncameron.dev', COUNT_KEY = 'milu-darts-analyzer/users', PUBLIC = location.hostname.endsWith('github.io');
@@ -214,6 +217,8 @@ async function counter(action) {
 }
 function countOnce() { try { if (localStorage.getItem('counted')) return; } catch { return; } counter('hit'); }
 counter('get');
+// 在 LINE、Facebook、Instagram 等 App 內建瀏覽器裡，才多顯示詳細提醒
+$('inapp').hidden = !/\bLine\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger/i.test(navigator.userAgent);
 const reset = () => { job++; S = null; show('start'); scrollTo(0, 0); };
 $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) run(f); };
 $('cancel').onclick = $('again1').onclick = $('again2').onclick = reset;
@@ -221,6 +226,6 @@ $('throws').onclick = e => { const b = e.target.closest('button'); if (b) { cur 
 $('phases').onclick = e => { const b = e.target.closest('button'); if (b) { ph = b.dataset.k; renderAll(); } };
 $('scrub').oninput = e => setIdx(+e.target.value); $('prev').onclick = () => setIdx(S.throws[cur].idx[ph] - 1); $('next').onclick = () => setIdx(S.throws[cur].idx[ph] + 1);
 $('ok').onclick = () => { S.throws[cur].ok = true; const n = S.throws.findIndex(t => !t.ok); if (n >= 0) cur = n; renderAll(); };
-$('del').onclick = () => { S.throws.splice(cur, 1); cur = 0; renderAll(); }; $('mk').onclick = makeVideo;
+$('del').onclick = () => { if (!confirm(`要刪掉第 ${cur + 1} 鏢嗎？刪掉後要重新分析才能找回來。`)) return; S.throws.splice(cur, 1); cur = 0; renderAll(); }; $('mk').onclick = makeVideo;
 window.dartsTest = { run, makeVideo, get S() { return S; } };
 }
