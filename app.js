@@ -209,7 +209,7 @@ async function counter(action) {
   try {
     const r = await fetch(`${COUNTER}/${action}/${COUNT_KEY}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.timeout?.(8000) }); if (!r.ok) return;
     const n = Number((await r.json()).value); if (action === 'hit') localStorage.setItem('counted', '1');
-    if (n > 0) { $('users').textContent = `已有 ${n.toLocaleString('zh-TW')} 人使用`; $('users').hidden = false; }
+    if (Number.isFinite(n) && n >= 0) { $('users').textContent = `已有 ${n.toLocaleString('zh-TW')} 人使用`; $('users').hidden = false; }
   } catch {}
 }
 function countOnce() { try { if (localStorage.getItem('counted')) return; } catch { return; } counter('hit'); }
