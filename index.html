@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>飛鏢出手動作分析（測試版）</title>
+<meta name="description" content="選一段側面錄影，在自己的手機上分析飛鏢出手：手肘角度、手腕軌跡、三鏢比較。影片不會上傳。">
+<meta property="og:title" content="飛鏢出手動作分析（測試版）">
+<meta property="og:description" content="選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。影片不會上傳。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<!-- 限制連線：只能向這兩個網站「下載」分析工具，網頁沒有任何地方可以把影片送出去 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' blob: https://cdn.jsdelivr.net https://storage.googleapis.com; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; form-action 'none'">
+<style>
+:root{color-scheme:dark;--bg:#14110b;--panel:#211b10;--line:#4b3f26;--ink:#f7f2e6;--dim:#c3b796;--gold:#e0b04c;--mint:#8fe6c4;--r:#ff4d4d;--b:#4a9bff;--y:#ffd92e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:linear-gradient(160deg,#35291500,#352915 40%,#101a17) fixed,var(--bg);color:var(--ink);font:17px/1.6 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}
+main{max-width:760px;margin:auto;padding:20px 16px 72px}
+.brand{display:inline-block;border:1px solid var(--mint);color:var(--mint);border-radius:99px;padding:2px 14px;font-size:14px;font-weight:600}
+h1{font-size:clamp(30px,8vw,44px);line-height:1.1;margin:14px 0 8px}
+h2{font-size:23px;line-height:1.25;margin:36px 0 10px}
+p{margin:0 0 12px}.dim{color:var(--dim)}small{font-size:14px}
+section[hidden],[hidden]{display:none!important}
+button,.pick{font:inherit;font-weight:600;min-height:48px;padding:10px 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button,input,.pick{touch-action:manipulation}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible,.pick:focus-within{outline:3px solid var(--mint);outline-offset:2px}
+.main{background:var(--gold);border-color:var(--gold);color:#1d1504}
+.pick{display:grid;place-items:center;width:100%;min-height:64px;font-size:20px;position:relative}
+.pick input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:4px 24px;padding:0;margin:8px 0;list-style:none}
+.how li{padding:10px 0;border-top:1px solid var(--line)}.how b{display:block}
+svg.scene{width:100%;display:block;margin:16px 0}
+progress{width:100%;height:14px;accent-color:var(--gold)}
+canvas,video{display:block;width:100%;border-radius:14px;background:#000}
+#view{width:auto;max-width:100%;max-height:62vh;margin:auto}.opt{display:flex;align-items:center;gap:10px;min-height:44px}.opt input{width:22px;height:22px;accent-color:var(--gold);flex:none}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.row>*{flex:1 1 auto}
+.even>*{flex:1 1 0;padding:10px 4px;white-space:nowrap}
+.tab[aria-pressed=true]{border-color:var(--c,var(--gold));box-shadow:inset 0 0 0 1px var(--c,var(--gold))}
+.dot{display:inline-block;width:12px;height:12px;border-radius:9px;background:var(--c);margin-right:8px}
+input[type=range]{width:100%;height:44px;accent-color:var(--gold);margin:0}
+.warn{border:1px solid var(--gold);border-radius:12px;padding:12px 14px;margin:12px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{color:var(--gold);font-weight:600;font-size:15px}td,th{padding:9px 4px;text-align:center;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
+td{font-size:20px;font-weight:600}td:first-child{font-size:17px}
+.notes{list-style:none;padding:0;margin:14px 0}.notes li{padding:12px 0 12px 34px;border-bottom:1px solid var(--line);position:relative}
+.notes li::before{content:"✓";position:absolute;left:4px;color:var(--mint);font-weight:700}.notes li.w::before{content:"!";color:var(--gold);left:9px}
+.notes b{display:block}
+a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:12px;background:var(--gold);color:#1d1504}
+</style>
+</head>
+<body><main>
+<span class="brand">MILU DARTS LAB</span>
+<h1>飛鏢出手動作分析</h1>
+<p class="dim">選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。</p>
+<p><b>測試版</b>：功能還在調整，結果請當參考。</p>
+
+<section id="start">
+<svg class="scene" viewBox="0 0 640 230" role="img" aria-label="拍攝示意：手機放在選手正側面，拍到整隻手臂">
+ <path d="M0 208H640" stroke="#4b3f26" stroke-width="2"/>
+ <rect x="150" y="14" width="340" height="186" rx="10" fill="none" stroke="#e0b04c" stroke-width="2" stroke-dasharray="8 7"/>
+ <text x="162" y="38" fill="#e0b04c" font-size="17">手機畫面</text>
+ <circle cx="60" cy="72" r="34" fill="#0c0d0b" stroke="#f7f2e6" stroke-width="3"/><circle cx="60" cy="72" r="20" fill="none" stroke="#ff4d4d" stroke-width="4"/><circle cx="60" cy="72" r="5" fill="#ff4d4d"/>
+ <g fill="none" stroke="#8fe6c4" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><circle cx="396" cy="58" r="19" stroke-width="5"/><path d="M400 86L412 146L398 206M412 146L436 206M402 92L336 104L346 62"/></g>
+ <path d="M336 104m18 -4a18 18 0 0 0 -14 -14" fill="none" stroke="#e0b04c" stroke-width="4"/><text x="294" y="132" fill="#e0b04c" font-size="18" font-weight="700">手肘</text>
+ <path d="M338 54L322 50" stroke="#f7f2e6" stroke-width="4"/><path d="M306 48Q200 26 100 66" fill="none" stroke="#ff4d4d" stroke-width="3" stroke-dasharray="3 8"/>
+</svg>
+<label class="pick main">選擇錄影<input id="file" type="file" accept="video/*"></label>
+<p class="dim" style="margin-top:12px">影片只在你的手機或電腦上分析，不會上傳。第一次使用要從 jsDelivr 和 Google 下載約 45 MB 的分析工具，建議用 Wi‑Fi。手機分析約需 1 分鐘。</p>
+<label class="opt"><input id="fast" type="checkbox"> 快速模式：手機太慢時再開，角度會粗一點</label>
+<p class="dim">如果是從 LINE、Facebook 或 Instagram 點進來的，請改用 Safari 或 Chrome 打開，不然可能無法分析或下載。</p>
+<h2>怎麼拍才準</h2>
+<ul class="how">
+<li><b>正側面</b>鏡頭對著手肘，和投擲方向垂直。</li>
+<li><b>手機固定</b>用腳架或靠著東西，不要手持。</li>
+<li><b>整隻手臂入鏡</b>從頭到腰都要拍到，手伸直也不能出框。</li>
+<li><b>用慢動作拍最準</b>放鏢不到 0.1 秒，至少要 60 fps。</li>
+<li><b>一次最多三鏢</b>影片 2 分鐘以內。</li>
+<li><b>光線充足、只有一個人</b>背後有人走動容易認錯。</li>
+</ul>
+</section>
+
+<section id="work" hidden>
+<h2 id="stage" aria-live="polite">準備中</h2>
+<progress id="bar" max="1" value="0"></progress>
+<p class="dim" id="eta">請讓這個畫面保持開著。</p>
+<canvas id="live" width="640" height="360"></canvas>
+<p style="margin-top:12px"><button id="cancel">取消</button></p>
+</section>
+
+<section id="fail" hidden><div class="warn" id="failMsg" role="alert"></div><button id="again1">換一支影片</button></section>
+
+<section id="review" hidden>
+<div id="quality"></div>
+<h2>確認每一鏢</h2>
+<p class="dim">自動抓的放鏢點可能差幾格。左右拉到鏢剛離開手指的那一格，再按確認。架鏢和回拉也可以調。</p>
+<div class="row even" id="throws"></div>
+<canvas id="view" width="720" height="800"></canvas>
+<div class="row even" id="phases"></div>
+<canvas id="hand" width="720" height="400" style="margin-bottom:12px"></canvas>
+<input id="scrub" type="range" min="0" value="0" aria-label="逐格移動">
+<p class="dim" id="pos" aria-live="polite"></p>
+<div class="row"><button class="main" id="ok"></button></div>
+<div class="row"><button id="prev">上一格</button><button id="next">下一格</button><button id="del">刪掉這一鏢</button></div>
+<h2>手肘角度（估算）</h2>
+<table><thead><tr><th>第幾鏢</th><th>架鏢</th><th>回拉</th><th>放鏢</th></tr></thead><tbody id="tbl"></tbody></table>
+<ul class="notes" id="notes"></ul>
+<p class="dim"><small>用單一側面影片推算。角度可能有幾度誤差，公分數以前臂長 25 公分換算，只適合自己和自己比較。</small></p>
+<p class="dim"><small id="took"></small></p>
+<div class="row"><button class="main" id="mk">製作標記影片</button><button id="again2">換一支影片</button></div>
+<div id="out" hidden>
+<h2>標記影片</h2><p class="dim" id="mkmsg" aria-live="polite"></p><progress id="mkbar" max="1" value="0"></progress>
+<div id="vout" hidden><video id="res" controls playsinline loop></video><div class="row"><a class="btn" id="dlv">下載影片</a><button id="share" hidden>分享</button></div></div>
+</div>
+<h2 id="cmpT">三鏢比較圖</h2>
+<canvas id="cmp" width="1080" height="1350"></canvas>
+<div class="row"><a class="btn" id="dlp">下載比較圖</a></div>
+</section>
+<p class="dim" style="margin-top:40px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎到 <a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint)">YouTube 頻道</a>留言，告訴我手機型號和拍攝方式。</small></p>
+</main>
+<script src="analyze.js?v=4"></script><script src="draw.js?v=4"></script><script src="app.js?v=4"></script>
+</body></html>
