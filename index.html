@@ -17,6 +17,7 @@ body{margin:0;background:linear-gradient(160deg,#35291500,#352915 40%,#101a17) f
 main{max-width:760px;margin:auto;padding:20px 16px 72px}
 .brand{display:inline-block;border:1px solid var(--mint);color:var(--mint);border-radius:99px;padding:2px 14px;font-size:14px;font-weight:600}
 .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}#users{margin-left:auto;color:var(--gold);font-size:15px;font-weight:600;white-space:nowrap}
+.ext{margin:14px 0 18px;padding:12px 14px;border-radius:12px;background:var(--gold);color:#1d1504;font-size:16px;line-height:1.5}.ext b{display:block;font-size:20px;line-height:1.35}
 h1{font-size:clamp(30px,8vw,44px);line-height:1.1;margin:14px 0 8px}
 h2{font-size:23px;line-height:1.25;margin:36px 0 10px}
 p{margin:0 0 12px}.dim{color:var(--dim)}small{font-size:14px}
@@ -51,6 +52,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 </head>
 <body><main>
 <div class="top"><span class="brand">MILU DARTS LAB</span><span id="users" hidden></span></div>
+<p class="ext"><b>請用 Safari 或 Chrome 開啟</b>從 LINE、Facebook 或 Instagram 點進來的，請改用外部瀏覽器打開，不然可能無法分析或下載。</p>
 <h1>飛鏢出手動作分析</h1>
 <p class="dim">選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。</p>
 <p><b>測試版</b>：功能還在調整，結果請當參考。</p>
@@ -68,7 +70,6 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 <label class="pick main">選擇錄影<input id="file" type="file" accept="video/*"></label>
 <p class="dim" style="margin-top:12px">影片只在你的手機或電腦上分析，不會上傳。第一次使用要從 jsDelivr 和 Google 下載約 45 MB 的分析工具，建議用 Wi‑Fi。手機分析約需 1 分鐘。第一次分析成功時，使用人數會加 1，不會送出影片或分析結果。</p>
 <label class="opt"><input id="fast" type="checkbox"> 快速模式：手機太慢時再開，角度會粗一點</label>
-<p class="dim">如果是從 LINE、Facebook 或 Instagram 點進來的，請改用 Safari 或 Chrome 打開，不然可能無法分析或下載。</p>
 <h2>怎麼拍才準</h2>
 <ul class="how">
 <li><b>正側面</b>鏡頭對著手肘，和投擲方向垂直。</li>
