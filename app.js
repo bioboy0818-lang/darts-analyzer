@@ -132,7 +132,7 @@ async function run(file) {
     const now = performance.now(), swing = Darts.median(throws.map(t => Darts.measure(t).swing));
     S = { throws, crop, q: Darts.quality(samples, { fps, slow: swing > .45 }), samples, evs, info: { fps, exact: !!ff?.pts, step, swing, coarse: samples.length, fine: total, dup, bad, roi: fineRoi, paintMs, sec: { load: (tLoad - T0) / 1000, coarse: (tCoarse - tLoad) / 1000, fine: (now - tCoarse) / 1000 } } };
     if (found.length > 3) S.q.push(`找到 ${found.length} 鏢，只分析前三鏢。`);
-    $('took').textContent = `這次分析花了 ${Math.round((now - T0) / 1000)} 秒（下載工具 ${Math.round((tLoad - T0) / 1000)} 秒、分析 ${Math.round((now - tLoad) / 1000)} 秒）。`; cur = 0; ph = 'rel'; $('out').hidden = true; show('review'); renderAll(); scrollTo(0, 0);
+    $('took').textContent = `這次分析花了 ${Math.round((now - T0) / 1000)} 秒（下載工具 ${Math.round((tLoad - T0) / 1000)} 秒、分析 ${Math.round((now - tLoad) / 1000)} 秒）。`; cur = 0; ph = 'rel'; $('out').hidden = true; show('review'); renderAll(); scrollTo(0, 0); countOnce();
   } catch (e) {
     if (e instanceof Stop) return; if (!(e instanceof Bad)) console.error(e);
     $('failMsg').textContent = e instanceof Bad ? e.message : '分析時發生問題，請再試一次。如果手機記憶體不足，請先關掉其他 App。'; show('fail');
@@ -202,6 +202,18 @@ async function makeVideo() {
   } catch (e) { if (!(e instanceof Bad)) console.error(e); $('mkbar').hidden = true; $('mkmsg').textContent = e instanceof Bad ? e.message : '影片製作失敗，請再試一次。'; }
   finally { stream?.getTracks().forEach(t => t.stop()); busy = false; $('mk').disabled = false; }
 }
+// 使用人數：每台裝置第一次分析成功時加 1，只送出「加 1」這件事。計數服務連不上時就不顯示，不影響分析
+const COUNTER = 'https://abacus.jasoncameron.dev', COUNT_KEY = 'milu-darts-analyzer/users', PUBLIC = location.hostname.endsWith('github.io');
+async function counter(action) {
+  if (!PUBLIC) return;
+  try {
+    const r = await fetch(`${COUNTER}/${action}/${COUNT_KEY}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.timeout?.(8000) }); if (!r.ok) return;
+    const n = Number((await r.json()).value); if (action === 'hit') localStorage.setItem('counted', '1');
+    if (n > 0) { $('users').textContent = `已有 ${n.toLocaleString('zh-TW')} 人使用`; $('users').hidden = false; }
+  } catch {}
+}
+function countOnce() { try { if (localStorage.getItem('counted')) return; } catch { return; } counter('hit'); }
+counter('get');
 const reset = () => { job++; S = null; show('start'); scrollTo(0, 0); };
 $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) run(f); };
 $('cancel').onclick = $('again1').onclick = $('again2').onclick = reset;

@@ -8,8 +8,8 @@
 <meta property="og:description" content="選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。影片不會上傳。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<!-- 限制連線：只能向這兩個網站「下載」分析工具，網頁沒有任何地方可以把影片送出去 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' blob: https://cdn.jsdelivr.net https://storage.googleapis.com; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; form-action 'none'">
+<!-- 限制連線：只能連到下載分析工具的兩個網站，以及計算使用人數的網站。程式沒有任何地方會送出影片 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' blob: https://cdn.jsdelivr.net https://storage.googleapis.com https://abacus.jasoncameron.dev; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; form-action 'none'">
 <style>
 :root{color-scheme:dark;--bg:#14110b;--panel:#211b10;--line:#4b3f26;--ink:#f7f2e6;--dim:#c3b796;--gold:#e0b04c;--mint:#8fe6c4;--r:#ff4d4d;--b:#4a9bff;--y:#ffd92e}
 *{box-sizing:border-box;min-width:0}
@@ -53,6 +53,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 <h1>飛鏢出手動作分析</h1>
 <p class="dim">選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。</p>
 <p><b>測試版</b>：功能還在調整，結果請當參考。</p>
+<p id="users" style="color:var(--mint);font-weight:600" hidden></p>
 
 <section id="start">
 <svg class="scene" viewBox="0 0 640 230" role="img" aria-label="拍攝示意：手機放在選手正側面，拍到整隻手臂">
@@ -65,7 +66,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
  <path d="M338 54L322 50" stroke="#f7f2e6" stroke-width="4"/><path d="M306 48Q200 26 100 66" fill="none" stroke="#ff4d4d" stroke-width="3" stroke-dasharray="3 8"/>
 </svg>
 <label class="pick main">選擇錄影<input id="file" type="file" accept="video/*"></label>
-<p class="dim" style="margin-top:12px">影片只在你的手機或電腦上分析，不會上傳。第一次使用要從 jsDelivr 和 Google 下載約 45 MB 的分析工具，建議用 Wi‑Fi。手機分析約需 1 分鐘。</p>
+<p class="dim" style="margin-top:12px">影片只在你的手機或電腦上分析，不會上傳。第一次使用要從 jsDelivr 和 Google 下載約 45 MB 的分析工具，建議用 Wi‑Fi。手機分析約需 1 分鐘。第一次分析成功時，使用人數會加 1，不會送出影片或分析結果。</p>
 <label class="opt"><input id="fast" type="checkbox"> 快速模式：手機太慢時再開，角度會粗一點</label>
 <p class="dim">如果是從 LINE、Facebook 或 Instagram 點進來的，請改用 Safari 或 Chrome 打開，不然可能無法分析或下載。</p>
 <h2>怎麼拍才準</h2>
@@ -117,5 +118,5 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 </section>
 <p class="dim" style="margin-top:40px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎到 <a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint)">YouTube 頻道</a>留言，告訴我手機型號和拍攝方式。</small></p>
 </main>
-<script src="analyze.js?v=4"></script><script src="draw.js?v=4"></script><script src="app.js?v=4"></script>
+<script src="analyze.js?v=4"></script><script src="draw.js?v=4"></script><script src="app.js?v=5"></script>
 </body></html>
