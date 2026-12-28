@@ -16,6 +16,7 @@
 body{margin:0;background:linear-gradient(160deg,#35291500,#352915 40%,#101a17) fixed,var(--bg);color:var(--ink);font:17px/1.6 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}
 main{max-width:760px;margin:auto;padding:20px 16px 72px}
 .brand{display:inline-block;border:1px solid var(--mint);color:var(--mint);border-radius:99px;padding:2px 14px;font-size:14px;font-weight:600}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}#users{margin-left:auto;color:var(--gold);font-size:15px;font-weight:600;white-space:nowrap}
 h1{font-size:clamp(30px,8vw,44px);line-height:1.1;margin:14px 0 8px}
 h2{font-size:23px;line-height:1.25;margin:36px 0 10px}
 p{margin:0 0 12px}.dim{color:var(--dim)}small{font-size:14px}
@@ -49,11 +50,10 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 </style>
 </head>
 <body><main>
-<span class="brand">MILU DARTS LAB</span>
+<div class="top"><span class="brand">MILU DARTS LAB</span><span id="users" hidden></span></div>
 <h1>飛鏢出手動作分析</h1>
 <p class="dim">選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。</p>
 <p><b>測試版</b>：功能還在調整，結果請當參考。</p>
-<p id="users" style="color:var(--mint);font-weight:600" hidden></p>
 
 <section id="start">
 <svg class="scene" viewBox="0 0 640 230" role="img" aria-label="拍攝示意：手機放在選手正側面，拍到整隻手臂">
@@ -118,5 +118,5 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 </section>
 <p class="dim" style="margin-top:40px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎到 <a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint)">YouTube 頻道</a>留言，告訴我手機型號和拍攝方式。</small></p>
 </main>
-<script src="analyze.js?v=4"></script><script src="draw.js?v=4"></script><script src="app.js?v=5"></script>
+<script src="analyze.js?v=4"></script><script src="draw.js?v=4"></script><script src="app.js?v=6"></script>
 </body></html>
