@@ -8,25 +8,27 @@ const Darts = (() => {
     const a = Math.atan2(s.y - e.y, s.x - e.x), b = Math.atan2(w.y - e.y, w.x - e.x);
     let d = Math.abs(a - b) * 180 / Math.PI; return d > 180 ? 360 - d : d;
   }
+  const mix = (a, b, k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }); // a 到 b 之間的第幾成
   const armAngle = (p, side) => angle(...ARM[side].map(i => p[i]));
   function raised(p, side) {
     const [s, , w] = ARM[side].map(i => p[i]);
     const hip = { x: (p[23].x + p[24].x) / 2, y: (p[23].y + p[24].y) / 2 };
     return w.y < s.y + 0.35 * dist(s, hip);
   }
-  // 粗略掃描：手肘從彎（<90°）快速變直（>130°），而且手舉在肩膀附近
-  function findThrows(samples, step) {
-    const run = side => {
-      const ev = []; let low = -1;
+  // 粗略掃描：手肘從彎（<90°）快速變直（>130°），而且手舉在肩膀附近。hand：指定用哪隻手（使用者改慣用手時）
+  // 骨架整副抓錯的那一格，手肘角度是亂的，常被當成手伸直，一鏢就會算成兩鏢。手肘或手腕看不清楚的取樣，當作沒有那一張（blur 是最彎之後有幾張看不清楚，時間跟著放寬，最多兩張）
+  const CLEAR = 0.45;
+  function findThrows(samples, step, hand) {
+    const run = (side, gate) => {
+      const [, E, W] = ARM[side], ok = s => s.p && s.p[E].v > gate && s.p[W].v > gate, ev = []; let low = -1, blur = 0;
       samples.forEach((s, i) => {
-        if (!s.p) return;
+        if (!ok(s)) { blur++; return; }
         const up = raised(s.p, side), a = armAngle(s.p, side);
         if (!up) { low = -1; return; }
-        if (a < 90) low = i;
+        if (a < 90) { low = i; blur = 0; }
         else if (a > 130 && low >= 0) {
-          if (s.t - samples[low].t <= Math.max(1.2, 3.2 * step)) {
-            let b = low;
-            while (b > 0 && samples[b - 1].p && raised(samples[b - 1].p, side) && armAngle(samples[b - 1].p, side) < 105) b--;
+          if (s.t - samples[low].t <= Math.max(1.2, 3.2 * step) + Math.min(2, blur) * step) {
+            let b = low; for (let j = low - 1; j >= 0; j--) { const q = samples[j]; if (!ok(q)) continue; if (!raised(q.p, side) || armAngle(q.p, side) >= 105) break; b = j; }
             ev.push({ side, low: samples[low].t, ext: s.t, bent: samples[b].t });
           }
           low = -1;
@@ -35,7 +37,8 @@ const Darts = (() => {
       const vis = median(samples.filter(s => s.p).map(s => Math.min(...ARM[side].map(i => s.p[i].v))));
       return { ev, vis: vis || 0 };
     };
-    const R = run('R'), L = run('L');
+    let [R, L] = ['R', 'L'].map(k => run(k, CLEAR)); if (!R.ev.length && !L.ev.length) [R, L] = ['R', 'L'].map(k => run(k, -1)); // 整支影片都不夠清楚，就全部拿來找
+    if (hand) return (hand === 'R' ? R : L).ev;
     if (R.ev.length !== L.ev.length) return R.ev.length > L.ev.length ? R.ev : L.ev;
     return R.vis >= L.vis ? R.ev : L.ev;
   }
@@ -106,18 +109,18 @@ const Darts = (() => {
   // ── 固定骨長的骨架（黑底影片用）──
   // 每個關節是各自偵測的，直接連起來，線段會忽長忽短。這裡先平滑每個關節（m），再從投擲手的肩膀開始，照每段骨頭的方向接出去（r）。
   // 長度用整鏢的中位數，所以骨頭只會轉動、不會伸縮。方向照原本的，手肘角度和顯示的數字差在 3° 內
-  const DRAWN = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+  const DRAWN = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28], FEET = [27, 28, 29, 30, 31, 32], JOINTS = [...DRAWN, ...FEET.slice(2)]; // FEET：腳踝、腳跟、腳尖
+  const go = (o, a, b, l) => { const d = dist(a, b) || 1; return { x: o.x + (b.x - a.x) / d * l, y: o.y + (b.y - a.y) / d * l }; }; // 從 o 出發，照 a → b 的方向走 l 那麼長
   function steady(fr, side, idx, { w: raw, dense }) {
     const w = raw.map(x => Math.min(1, x / 0.2)); // 只有真的抓錯的格子才降權；看不清楚但位置正確的照用，揮鏢那幾格才不會被抹平
     const [S, E, W] = ARM[side], [S2, E2, W2] = ARM[side === 'R' ? 'L' : 'R'], swing = Math.max(0.05, fr[idx.rel].t - fr[idx.tb].t), t0 = fr[idx.tb].t - 0.5 * swing, t1 = fr[idx.rel].t + 0.8 * swing;
     fr.forEach((f, i) => { // 揮鏢那一段手很快，平滑要輕；瞄準和收手時重一點，身體最重
       const calm = ease(Math.max(t0 - f.t, f.t - t1) / swing, 0, 1.2), arm = reach(fr, w, i, swing * (0.13 + 0.37 * calm), dense[i] ? 1.9 : 1.3), sh = reach(fr, w, i, swing * (0.3 + 0.3 * calm), 2.6), rest = reach(fr, w, i, swing * 0.6, 2.6);
-      f.m = f.s.map(q => ({ ...q })); DRAWN.forEach(k => Object.assign(f.m[k], blend(fr, k, w, i, k === E || k === W ? arm : k === S ? sh : rest)));
+      f.m = f.s.map(q => ({ ...q })); JOINTS.forEach(k => Object.assign(f.m[k], blend(fr, k, w, i, k === E || k === W ? arm : k === S ? sh : rest)));
     });
     const mid = (p, a, b) => ({ x: (p[a].x + p[b].x) / 2, y: (p[a].y + p[b].y) / 2 }), neck = p => mid(p, 11, 12), hip = p => mid(p, 23, 24), ear = p => mid(p, 7, 8);
     const good = fr.filter((_, i) => dense[i] && w[i] > 0.5), all = good.length > 5 ? good : fr, near = all.filter(f => f.t >= fr[idx.set].t && f.t <= fr[idx.rel].t), len = (a, b, l = all) => median(l.map(f => dist(a(f.m), b(f.m)))), J = k => p => p[k], arm = near.length > 3 ? near : all;
     const L = { ua: len(J(S), J(E), arm), fa: len(J(E), J(W), arm), sh: len(J(S), J(S2)), ua2: len(J(S2), J(E2)), fa2: len(J(E2), J(W2)), sp: len(neck, hip), hp: len(J(23), J(24)), nk: len(neck, ear), 23: len(J(23), J(25)), 24: len(J(24), J(26)), 25: len(J(25), J(27)), 26: len(J(26), J(28)) };
-    const go = (o, a, b, l) => { const d = dist(a, b) || 1; return { x: o.x + (b.x - a.x) / d * l, y: o.y + (b.y - a.y) / d * l }; };
     fr.forEach(({ m }, i) => {
       const r = fr[i].r = m.map(q => ({ ...q })), put = (k, q) => Object.assign(r[k], q), next = (a, b, l) => put(b, go(r[a], m[a], m[b], l));
       next(S, S2, L.sh); next(S, E, L.ua); next(E, W, L.fa); next(S2, E2, L.ua2); next(E2, W2, L.fa2);
@@ -125,7 +128,33 @@ const Darts = (() => {
       put(23, { x: h.x - q.x, y: h.y - q.y }); put(24, { x: h.x + q.x, y: h.y + q.y }); [23, 24, 25, 26].forEach(k => next(k, k + 2, L[k])); [0, 7, 8].forEach(k => put(k, { x: e.x + m[k].x - e0.x, y: e.y + m[k].y - e0.y }));
       fr[i].rt = { w: r[W], e: r[E], s: r[S] };
     });
+    return L;
   }
+  // 有拍到腳時，黑底骨架改成腳踩定、從腳踝往上接到腰。全部從肩膀往下接，誤差會累積到腳上，出手時整個下半身前後滑 3～5 公分。
+  // 肩膀、手臂不變；腳踝移動 1 公分以內當作沒動，超過 4 公分才完全跟著動（真的踏步或抬腳）。長度的誤差留給軀幹，它畫的是虛線，看不出來
+  function plant(th) {
+    const fr = th.frames, L = th.L, cm = 25 / th.fore, [S, E, W] = ARM[th.side], [S2, E2, W2] = ARM[th.side === 'R' ? 'L' : 'R'], rest = FEET.map(k => ({ x: median(fr.slice(th.idx.set, th.idx.rel + 1).map(f => f.m[k].x)), y: median(fr.slice(th.idx.set, th.idx.rel + 1).map(f => f.m[k].y)) }));
+    fr.forEach(({ m, r }) => {
+      const put = (k, q) => { r[k].x = q.x; r[k].y = q.y; }, neck = p => mix(p[11], p[12], .5), n0 = neck(m); put(S2, m[S2]); put(E2, go(r[S2], m[S2], m[E2], L.ua2)); put(W2, go(r[E2], m[E2], m[W2], L.fa2));
+      const e0 = mix(m[7], m[8], .5), e = go(n0, n0, e0, L.nk); [0, 7, 8].forEach(k => put(k, { x: e.x + m[k].x - e0.x, y: e.y + m[k].y - e0.y }));
+      FEET.forEach((k, i) => put(k, mix(rest[i], m[k], ease(dist(rest[i], m[k]) * cm, 1, 4))));
+      const legs = [27, 28].map(a => { const K = go(r[a], m[a], m[a - 2], L[a - 2]); return [K, go(K, m[a - 2], m[a - 4], L[a - 4])]; }), c = mix(legs[0][1], legs[1][1], .5), q = go({ x: 0, y: 0 }, m[23], m[24], L.hp / 2);
+      legs.forEach(([K, H], i) => { const h = { x: c.x + (i ? q.x : -q.x), y: c.y + (i ? q.y : -q.y) }; put(23 + i, h); put(25 + i, { x: K.x + (h.x - H.x) / 2, y: K.y + (h.y - H.y) / 2 }); });
+    });
+  }
+  // ── 身體重心 ──
+  // 把身體分成 10 段，每一段的「占體重幾成」乘上「那一段重心的位置」再加總，用 Winter 的比例表（頭頸 8.1%、軀幹 49.7%、上臂 2.8%、
+  // 前臂加手 2.2%、大腿 10%、小腿加腳 6.1%）。最後的數字是重心在那一段的哪裡（0 靠近軀幹，1 末端）
+  function centre(p, hidden) { // hidden：被身體擋住的那隻手，當作垂在身體旁邊。那隻手只占 5%，差 10 公分也只影響重心 0.5 公分
+    const neck = mix(p[11], p[12], .5), hip = mix(p[23], p[24], .5), g = [[.081, mix(p[7], p[8], .5)], [.497, mix(neck, hip, .5)]];
+    for (const k of ['R', 'L']) {
+      const [S, E, W] = ARM[k], H = k === 'R' ? 24 : 23; if (k === hidden) g.push([.05, mix(neck, hip, .55)]); else g.push([.028, mix(p[S], p[E], .436)], [.022, mix(p[E], p[W], .682)]);
+      g.push([.1, mix(p[H], p[H + 2], .433)], [.061, mix(p[H + 2], p[H + 4], .606)]);
+    }
+    return { x: g.reduce((s, [w, q]) => s + w * q.x, 0), y: g.reduce((s, [w, q]) => s + w * q.y, 0) };
+  }
+  // 粗掃的骨架裡有沒有拍到兩隻腳：腳踝、腳跟、腳尖都看得清楚，而且沒有超出畫面。沒拍到腳就不算重心
+  function feetIn(ps, W, H) { return ps.length > 0 && FEET.every(k => median(ps.map(p => p[k].v)) > SEEN && median(ps.map(p => Math.min(p[k].x, W - p[k].x, H - p[k].y))) > 0); }
   function makeThrow(frames, side) {
     const fr = frames.filter(f => f.p); if (fr.length < 8) return null;
     // 抓錯的格子先用前後可信的格子補回來，再算角度
@@ -174,20 +203,28 @@ const Darts = (() => {
     put('s', 0.15 * swing, (_, i) => calm[i]); fr.forEach(f => { f.w = f.tr.w; });
     // 丟完、手放下來那一段每 0.125 秒才取一格，和前後平均會讓標記慢半拍，所以直接用那一格自己的位置
     for (let i = rel + 1; i < n; i++) if (!good.dense[i]) { fr[i].s = fixed[i].p.map((q, k) => ({ ...q, v: sure[k] })); fr[i].a = armAngle(fr[i].s, side); }
-    steady(fr, side, { set, tb, rel }, good);
-    return { side, frames: fr, idx: { set, tb, rel }, fore: median(fr.slice(tb, rel + 1).map(q => dist(q.s[EL], q.s[W]))) }; // fore＝前臂長（像素）
+    const L = steady(fr, side, { set, tb, rel }, good);
+    return { side, L, frames: fr, idx: { set, tb, rel }, fore: median(fr.slice(tb, rel + 1).map(q => dist(q.s[EL], q.s[W]))) }; // fore＝前臂長（像素）
   }
   // 決定哪些部位要畫（v：1 畫、0 不畫）。被身體擋住或沒入鏡的部位，偵測還是會猜一個位置，畫出來會很奇怪，所以不畫。
   // 門檻 0.65：量過的影片，看得到的手 0.79 以上、腿 0.8 以上；被身體擋住的手 0.22 以下，剛好在畫面邊緣的腿約 0.5。
   // 三鏢用同一個判斷、兩條腿同進同出，才不會一鏢有、一鏢沒有，或只剩一條腿
   const SEEN = 0.65;
   function settle(ths) {
-    const [, E2, W2] = ARM[ths[0].side === 'R' ? 'L' : 'R'], twin = { 25: 26, 26: 25, 27: 28, 28: 27 }, mean = k => ths.reduce((s, th) => s + th.frames[0].s[k].v, 0) / ths.length, show = ths[0].frames[0].s.map((_, k) => (mean(k) + mean(twin[k] ?? k)) / 2 > SEEN);
+    const [, E2, W2] = ARM[ths[0].side === 'R' ? 'L' : 'R'], twin = { 25: 26, 26: 25, 27: 28, 28: 27, 29: 30, 30: 29, 31: 32, 32: 31 }, mean = k => ths.reduce((s, th) => s + th.frames[0].s[k].v, 0) / ths.length, show = ths[0].frames[0].s.map((_, k) => (mean(k) + mean(twin[k] ?? k)) / 2 > SEEN);
     // 保險：看不到另一隻手時，偵測常照著投擲手複製一隻。手腕在回拉和放鏢時都貼著投擲手的手腕，就是複製的
     if (ths.every(th => [th.idx.tb, th.idx.rel].every(i => dist(th.frames[i].m[W2], th.frames[i].m[ARM[th.side][2]]) < 1.2 * th.fore))) show[E2] = false;
-    [[E2, W2], [23, 25], [24, 26], [25, 27], [26, 28]].forEach(([a, b]) => { if (!show[a]) show[b] = false; }); // 前一段沒畫，後一段也不畫，才不會有浮在半空的手腕或腳踝
+    [[E2, W2], [23, 25], [24, 26], [25, 27], [26, 28], [27, 29], [28, 30], [27, 31], [28, 32]].forEach(([a, b]) => { if (!show[a]) show[b] = false; }); // 前一段沒畫，後一段也不畫，才不會有浮在半空的手腕或腳踝
     ARM[ths[0].side].forEach(k => { show[k] = true; }); // 投擲手是分析的主角，一定要畫（近拍時手肘的可信度可能只有 0.6）
     ths.forEach(th => th.frames.forEach(f => [f.s, f.m, f.r].forEach(a => a.forEach((q, k) => { q.v = show[k] ? 1 : 0; }))));
+    // 兩隻腳都看得到才算重心（c）
+    const feet = FEET.every(k => show[k]), hidden = show[W2] ? null : ths[0].side === 'R' ? 'L' : 'R';
+    ths.forEach(th => { th.feet = feet; if (feet) { plant(th); th.frames.forEach(f => { f.c = centre(f.m, hidden); }); } });
+  }
+  // 兩隻腳踩在哪裡：架鏢到放鏢的中位數。front 是靠近鏢靶的那隻腳
+  function stance(th, dir) {
+    const f = th.frames.slice(th.idx.set, th.idx.rel + 1), at = k => ({ x: median(f.map(q => q.m[k].x)), y: median(f.map(q => q.m[k].y)) }), foot = A => { const heel = at(A + 2), toe = at(A + 4); return { ankle: at(A), heel, toe, x: (heel.x + toe.x) / 2 }; };
+    const [a, b] = [foot(27), foot(28)], front = a.x * dir > b.x * dir ? a : b; return { front, rear: front === a ? b : a, ground: Math.max(...[a, b].flatMap(q => [q.heel.y, q.toe.y])) };
   }
   function measure(th) {
     const [S, E, W] = ARM[th.side], f = th.frames, { set, tb, rel } = th.idx;
@@ -195,8 +232,13 @@ const Darts = (() => {
     const last = at(Math.min(f.length - 1, rel + 3)); const dir = Math.sign(last[W].x - last[S].x) || 1;
     // 手臂快伸直時，單一格的肩膀座標會飄好幾公分，所以取手肘過 80° 到放鏢這一段的中位數
     const late = f.slice(tb, rel + 1).filter((q, i, l) => q.a > 80 || i === l.length - 1).map(q => q.s[S].x);
+    // share：重心在兩腳之間的哪裡（0 後腳中間，1 前腳中間）。兩腳前後不到 12 公分分不出來（close）；站著瞄準時重心一定在兩腳範圍內，落在外面就是手機歪了（out）
+    let com = null; if (th.feet) {
+      const st = stance(th, dir), gap = (st.front.x - st.rear.x) * dir * cm, share = (f[set].c.x - st.rear.x) * dir * cm / gap, on = [st.front, st.rear].flatMap(q => [q.heel.x, q.toe.x]).map(x => (f[set].c.x - x) * dir * cm);
+      com = { st, set: f[set].c, rel: f[rel].c, move: (f[rel].c.x - f[set].c.x) * dir * cm, gap, share, spot: Math.max(...on) < -3 || Math.min(...on) > 3 ? 'out' : gap < 12 ? 'close' : share > .7 ? 'front' : share < .3 ? 'rear' : 'mid' };
+    }
     return {
-      ang: { set: f[set].a, tb: f[tb].a, rel: f[rel].a }, cm, dir,
+      com, ang: { set: f[set].a, tb: f[tb].a, rel: f[rel].a }, cm, dir,
       relW: f[rel].w, elbowUp: (at(tb)[E].y - at(rel)[E].y) * cm,
       sway: (median(late) - at(set)[S].x) * dir * cm,
       dpf: Math.abs(f[Math.min(f.length - 1, rel + 1)].a - f[rel - 1].a) / 2,
@@ -226,6 +268,18 @@ const Darts = (() => {
     add(true, '手肘高度', tr('前揮到放鏢，手肘高度變化最多約 {0} 公分。', el), tr('前揮時變化最多約 {0} 公分', el));
     return out;
   }
+  // 重心的說明。只寫位置和數字，不說好壞：查過的飛鏢研究沒有寫重心移動多少會影響準度
+  const SPOT = { front: '前腳', mid: '兩腳中間', rear: '後腳' };
+  function balance(ms) {
+    const cs = ms.map(m => m.com), n = cs.length, names = tr(n === 3 ? '三鏢' : '兩鏢'), out = [], add = (h, t) => out.push({ h: tr(h), t }), one = cs.every(c => c.spot === cs[0].spot), spot = c => tr(SPOT[c.spot]);
+    if (cs.some(c => c.spot === 'out')) add('瞄準時的重心', tr('重心線落在兩腳外面，手機可能歪了，看不出在前腳還是後腳。'));
+    else if (cs.some(c => c.spot === 'close')) add('瞄準時的重心', tr('兩腳前後靠得很近，分不出在前腳還是後腳。'));
+    else add('瞄準時的重心', one ? (n > 1 ? tr('{0}都落在{1}。', names, spot(cs[0])) : tr('落在{0}。', spot(cs[0]))) : cs.map((c, i) => tr('第 {0} 鏢落在{1}。', i + 1, spot(c))).join(''));
+    const far = cs.reduce((a, c) => Math.abs(c.move) > Math.abs(a.move) ? c : a), d = r0(Math.abs(far.move)); // 小於 1 公分的移動量不出來
+    add('架鏢到放鏢的移動', d < 2 ? tr('約 1 公分以內，等於沒動。') : tr(far.move > 0 ? '最多往前約 {0} 公分。' : '最多往後約 {0} 公分。', d));
+    if (n > 1) { const g = r0(range(cs.map(c => c.set.x)) * median(ms.map(m => m.cm))); add('每一鏢的重心位置', g < 2 ? tr('瞄準時，{0}相差約 1 公分以內。', names) : tr('瞄準時，{0}最多相差約 {1} 公分。', names, g)); }
+    return out;
+  }
   // 拍攝提醒：回傳 [原文, 數字…]，顯示時才翻譯，切換語言才跟得上
   function quality(samples, info) {
     const q = [], ok = samples.filter(s => s.p);
@@ -236,5 +290,5 @@ const Darts = (() => {
     if (info.fps < 45 && !info.slow) q.push(['這支影片約 {0} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。', Math.round(info.fps)]);
     return q;
   }
-  return { ARM, DRAWN, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, makeThrow, SEEN, settle, measure, comments, quality };
+  return { ARM, DRAWN, FEET, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, centre, feetIn, stance, makeThrow, SEEN, settle, measure, comments, balance, quality };
 })();

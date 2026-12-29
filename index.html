@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>飛鏢出手動作分析（測試版）</title>
-<meta name="description" content="選一段側面錄影，在自己的手機上分析飛鏢出手：手肘角度、手腕軌跡、飛鏢飛行、三鏢比較。影片不會上傳。">
+<meta name="description" content="選一段側面錄影，在自己的手機上分析飛鏢出手：手肘角度、手腕軌跡、身體重心、飛鏢飛行、三鏢比較。影片不會上傳。">
 <meta property="og:title" content="飛鏢出手動作分析（測試版）">
 <meta property="og:description" content="選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。影片不會上傳。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -50,7 +50,8 @@ th{color:var(--gold);font-weight:600;font-size:16px}td,th{padding:9px 4px;text-a
 td{font-size:20px;font-weight:600}td:first-child{font-size:17px}
 .notes{list-style:none;padding:0;margin:14px 0}.notes li{padding:12px 0 12px 34px;border-bottom:1px solid var(--line);position:relative}
 .notes li::before{content:"✓";position:absolute;left:4px;color:var(--mint);font-weight:700}.notes li.w::before{content:"!";color:var(--gold);left:9px}
-.notes b{display:block}
+.notes li.n::before{content:"・";color:var(--dim);left:0}.notes b{display:block}
+.seen{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:20px}.seen span{flex:1 1 210px;font-weight:600}.seen button{padding:8px 14px}.seen~h2:first-of-type{margin-top:16px}#handMsg{margin:8px 0 0}
 a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--panel);color:var(--ink)}
 @media (max-height:600px) and (max-width:500px){main{padding-top:12px}.ext{margin:8px 0 10px;padding:6px 14px}svg.scene{max-width:230px;margin:4px auto}.pick{min-height:56px}}
 /* 確認每一鏢：畫面和按鍵收在同一個螢幕裡，不用上下拉 */
@@ -74,7 +75,7 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <body><main>
 <div class="top"><span class="brand">MILU DARTS LAB</span><span id="users" hidden></span></div>
 <div class="ext"><b>請用 Safari 或 Chrome 開啟</b><span id="inapp" hidden>你現在是在 App 內建的瀏覽器裡，可能無法分析或下載。請從選單改用瀏覽器開啟。</span></div>
-<h1>飛鏢出手動作分析<span class="ver"> V 0.04</span></h1>
+<h1>飛鏢出手動作分析<span class="ver"> V 0.05</span></h1>
 <p class="dim">選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。測試版，結果請當參考。</p>
 <noscript><p class="warn">這個網頁需要開啟 JavaScript 才能分析。</p></noscript>
 
@@ -100,6 +101,7 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <li><b>用慢動作拍最準</b>放鏢不到 0.1 秒，至少要 60 fps。</li>
 <li><b>一次最多三鏢</b>影片 2 分鐘以內。</li>
 <li><b>光線充足、只有一個人</b>背後有人走動容易認錯。</li>
+<li><b>想看身體重心，要拍到腳</b>手機也要放正，不要歪。</li>
 </ul></details>
 <label class="pick main">選擇錄影<input id="file" type="file" accept="video/*"></label>
 <div style="margin-top:8px"><label class="opt"><input id="dart" type="checkbox"> 一起分析飛鏢飛行：手機要固定，鏢靶也要入鏡，會多花一點時間</label>
@@ -118,6 +120,8 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <section id="fail" hidden><div class="warn" id="failMsg" role="alert"></div><button class="main" id="again1">換一支影片</button></section>
 
 <section id="review" hidden>
+<div class="seen"><span id="seenT"></span><button id="hand"></button></div>
+<p class="dim" id="handMsg" aria-live="polite" hidden></p>
 <div id="quality"></div>
 <h2>確認每一鏢</h2>
 <p class="dim">自動抓的放鏢點可能差幾格。拉到鏢剛離開手指的那一格，再按確認。架鏢和回拉也可以調。</p>
@@ -136,6 +140,12 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <table><thead><tr><th scope="col">第幾鏢</th><th scope="col">架鏢</th><th scope="col">回拉</th><th scope="col">放鏢</th></tr></thead><tbody id="tbl"></tbody></table>
 <ul class="notes" id="notes"></ul>
 <p class="dim"><small>用單一側面影片推算。角度可能有幾度誤差，公分數以前臂長 25 公分換算，只適合自己和自己比較。</small></p>
+<div id="bal" hidden>
+<h2>身體重心</h2>
+<canvas id="balC" role="img" aria-label="全身畫面和重心線，下面是每一鏢的重心落在兩腳的哪裡，說明寫在下面" width="720" height="1200"></canvas>
+<ul class="notes" id="balNotes"></ul>
+<p class="dim"><small>用骨架和一般人的身體重量比例估算。手機歪 1 度，重心線就偏約 1.7 公分，所以只看落在哪裡、移動多少，看不出兩腳各承受多少重量。</small></p>
+</div>
 <div id="fly" hidden>
 <h2>飛鏢飛行</h2>
 <canvas id="arc" role="img" aria-label="每一鏢的飛行路線和鏢身方向，判讀結果寫在下面" width="720" height="700"></canvas>
@@ -144,11 +154,12 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <p class="dim"><small>依系統分析估算，結果請當參考。</small></p>
 </div>
 <h2 id="cmpT">三鏢比較圖</h2>
-<fieldset class="trk" id="trk"><legend class="dim">要顯示哪些軌跡（影片也會照這樣畫）</legend>
+<fieldset class="trk" id="trk"><legend class="dim">要顯示哪些項目（影片也會照這樣畫）</legend>
 <label><input type="checkbox" value="w"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M2 6H32" stroke="#f7f2e6" stroke-width="4" stroke-linecap="round"/></svg>手腕</label>
 <label><input type="checkbox" value="e"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M2 6H32" stroke="#f7f2e6" stroke-width="4" stroke-dasharray="8 5"/></svg>手肘</label>
 <label><input type="checkbox" value="s"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6H32" stroke="#f7f2e6" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 9"/></svg>肩膀</label>
 <label><input type="checkbox" value="d"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M2 6H26" stroke="#f7f2e6" stroke-width="2.5"/><path d="M23 6L32 1V11Z" fill="#f7f2e6"/></svg>飛鏢</label>
+<label><input type="checkbox" value="c"><svg viewBox="0 0 34 26" style="height:26px" aria-hidden="true"><path d="M17 10V25M8 25H26" stroke="#f7f2e6" stroke-width="2.5"/><circle cx="17" cy="9" r="7.5" fill="#14110b" stroke="#f7f2e6" stroke-width="2"/><path d="M17 9V2A7 7 0 0 1 24 9ZM17 9V16A7 7 0 0 1 10 9Z" fill="#f7f2e6"/></svg>身體重心</label>
 </fieldset>
 <p class="dim" id="trkMsg" aria-live="polite" hidden></p>
 <canvas id="cmp" role="img" aria-label="軌跡和角度比較圖，數字和上面的表格相同" width="1080" height="1350"></canvas>
@@ -167,5 +178,5 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <div class="lang" id="lang" role="group" aria-label="語言"></div>
 <p class="dim" style="margin-top:28px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎留言告訴我手機型號和拍攝方式。</small><br><a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint);display:inline-block;padding:10px 0">到 YouTube 頻道留言</a></p>
 </main>
-<script src="lang.js?v=2"></script><script src="analyze.js?v=8"></script><script src="flight.js?v=2"></script><script src="draw.js?v=8"></script><script src="app.js?v=13"></script>
+<script src="lang.js?v=3"></script><script src="analyze.js?v=9"></script><script src="flight.js?v=2"></script><script src="draw.js?v=9"></script><script src="app.js?v=14"></script>
 </body></html>

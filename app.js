@@ -4,15 +4,17 @@ const MODEL = m => `https://storage.googleapis.com/mediapipe-models/pose_landmar
 const $ = id => document.getElementById(id), show = (...ids) => ['start', 'work', 'fail', 'review'].forEach(s => $(s).hidden = !ids.includes(s));
 const wait = ms => new Promise(r => setTimeout(r, ms)), glide = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 const PH = { set: '架鏢', tb: '回拉', rel: '放鏢' };
-let detector, detKind, job = 0, S = null, cur = 0, ph = 'rel', busy = false, urls = [], lock = null, flip = null;
+let detector, detKind, job = 0, S = null, prior = null, cur = 0, ph = 'rel', busy = false, urls = [], lock = null, flip = null;
 class Stop extends Error {}
 class Bad extends Error { constructor(s, ...a) { super(s); this.a = a; } } // 訊息用中文原文，顯示時才翻譯
 // 會變動的文字：記住原文和數字，切換語言時重寫一次
 const put = (id, s, ...a) => { const e = $(id); e._m = [s, a]; e.textContent = T(s, ...a); };
-const LIVE = ['stage', 'eta', 'failMsg', 'mkmsg', 'trkMsg', 'took', 'users', 'lookMsg'];
+const LIVE = ['stage', 'eta', 'failMsg', 'mkmsg', 'trkMsg', 'took', 'users', 'lookMsg', 'handMsg'];
 // 記住這台裝置上次的選擇（要畫哪些軌跡、影片樣式），只存在瀏覽器裡
 const keep = { get(k, d) { try { return localStorage.getItem('da.' + k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('da.' + k, v); } catch {} } };
-let parts = keep.get('parts', 'w').split('').filter(k => 'wes'.includes(k)), look = keep.get('look', 'real') === 'dark' ? 'dark' : 'real'; if (!parts.length) parts = ['w'];
+let parts = keep.get('parts', 'w').split('').filter(k => 'wesc'.includes(k)), look = keep.get('look', 'real') === 'dark' ? 'dark' : 'real'; if (!parts.length) parts = ['w'];
+// 身體重心（c）要拍到腳才算得出來。選擇會記住，這支影片沒拍到腳就先不畫
+const legs = () => !!S?.whole && S.throws.every(t => t.feet), shown = () => { const a = parts.filter(k => k !== 'c' || legs()); return a.length ? a : ['w']; };
 
 async function getDetector() {
   const kind = $('fast').checked ? 'full' : 'heavy'; // heavy 較準，full 較快
@@ -99,13 +101,13 @@ function progress(stage, f, t0) {
   put('stage', ...stage); $('bar').value = f; const s = (performance.now() - t0) / 1000;
   if (f > .08) put('eta', '大約還要 {0} 秒。請讓這個畫面保持開著。', Math.max(1, Math.ceil(s / f * (1 - f) / 5) * 5));
 }
-// 畫面範圍：把每一鏢的頭、手臂、腰都包進來，三鏢共用同一個範圍
-function cropFor(v, evs, samples) {
+// 畫面範圍：把每一鏢的頭、手臂、腰都包進來，三鏢共用同一個範圍。whole：連腿和腳一起，看身體重心用
+function cropFor(v, evs, samples, whole) {
   const pts = [], far = evs[0].side === 'R' ? [13, 15, 19] : [14, 16, 20]; // far：另一隻手，被擋住時位置是猜的，不能算進來
-  samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + .8)).forEach(s => [0, 7, 8, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24].forEach(i => { if (s.p[i].v > (far.includes(i) ? Darts.SEEN : .4)) pts.push(s.p[i]); }));
+  samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + .8)).forEach(s => [0, 7, 8, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, ...(whole ? Darts.FEET : [])].forEach(i => { if (s.p[i].v > (far.includes(i) ? Darts.SEEN : .4)) pts.push(s.p[i]); }));
   const W = v.videoWidth, H = v.videoHeight, cl = (x, a, b) => Math.min(b, Math.max(a, x)); if (!pts.length) return { x: 0, y: 0, w: W, h: H };
   let x0 = Math.min(...pts.map(p => p.x)), x1 = Math.max(...pts.map(p => p.x)), y0 = Math.min(...pts.map(p => p.y)), y1 = Math.max(...pts.map(p => p.y));
-  const mx = (x1 - x0) * .12, my = (y1 - y0) * .16; x0 -= mx; x1 += mx; y0 -= my * 1.4; y1 += my;
+  const mx = (x1 - x0) * .12, my = (y1 - y0) * (whole ? .07 : .16); x0 -= mx; x1 += mx; y0 -= my * 1.4; y1 += my;
   let w = x1 - x0, h = y1 - y0; const A = .9; if (w / h < A) w = h * A; else h = w / A;
   h = Math.min(h, H); w = Math.min(w, W); // 高度不夠時寧可畫面變扁，也不切掉手
   if (w / h < A) h = Math.min(h, w / .6);
@@ -121,40 +123,49 @@ function snap(v, r, w, h, q = .86) {
 }
 const snapArm = (v, c) => { const h = Math.min(800, c.h); return snap(v, c, Math.round(h) * c.w / c.h, h); };
 
-async function run(file) {
+// redo：改慣用手時用 { side, samples, fly }，沿用已經掃過的骨架，只重看每一鏢。做不成就回到原本的結果（prior）
+async function run(file, redo) {
   const id = ++job, T0 = performance.now(), check = () => { if (id !== job) throw new Stop(); }; let o = null;
-  urls.forEach(URL.revokeObjectURL); urls = []; S = null; show('work'); $('bar').removeAttribute('value'); put('stage', '下載分析工具'); put('eta', '第一次使用會比較久。');
+  urls.forEach(URL.revokeObjectURL); urls = []; prior = redo ? S : null; S = null; $('handMsg').hidden = true; show('work'); $('bar').removeAttribute('value'); put('stage', redo ? '準備中' : '下載分析工具'); put('eta', redo ? '請讓這個畫面保持開著。' : '第一次使用會比較久。');
   try {
     await awake(); o = await openVideo(file); const v = o.v; check();
     if (v.duration > 180) throw new Bad('影片超過 3 分鐘。請先剪成三鏢以內的片段。');
     try { await getDetector(); } catch (e) { console.error(e); throw new Bad('分析工具下載失敗。請確認網路後再試一次。'); } check();
     const ff = await fileFrames(file).catch(() => null), fps = Math.min(240, Math.max(10, ff?.fps || 30)); check(); const tLoad = performance.now();
-    const dur = v.duration, step = Math.max(.1, dur / 240), samples = []; let t0 = performance.now(), roi = null;
-    for (let t = 0; t < dur - .03; t += step) { await seek(v, t); check(); let p = pose(v, roi); if (roi && !p) p = pose(v); if (p) roi = around([p], v); samples.push({ t, p }); live(v, p); progress(['尋找每一鏢'], t / dur, t0); await wait(0); }
-    const found = Darts.findThrows(samples, step), evs = found.slice(0, 3), tCoarse = performance.now();
+    const dur = v.duration, step = Math.max(.1, dur / 240), samples = redo?.samples || []; let t0 = performance.now(), roi = null;
+    if (!redo) for (let t = 0; t < dur - .03; t += step) { await seek(v, t); check(); let p = pose(v, roi); if (roi && !p) p = pose(v); if (p) roi = around([p], v); samples.push({ t, p }); live(v, p); progress(['尋找每一鏢'], t / dur, t0); await wait(0); }
+    const found = Darts.findThrows(samples, step, redo?.side), evs = found.slice(0, 3), tCoarse = performance.now();
     if (samples.filter(s => s.p).length < samples.length * .3) throw new Bad('大部分畫面都找不到人。請確認整個上半身入鏡、光線充足。');
     if (!evs.length) throw new Bad('沒有找到出手動作。請確認是正側面拍攝，而且從架鏢到手伸直，整隻手臂都在畫面裡。');
-    const near = samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + 1)).map(s => s.p), crop = cropFor(v, evs, samples), fineRoi = around(near, v), body = Darts.body(near), tight = body && Darts.box(body, v.videoWidth, v.videoHeight);
+    const near = samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + 1)).map(s => s.p), crop = cropFor(v, evs, samples), fineRoi = around(near, v), body = Darts.body(near), tight = body && Darts.box(body, v.videoWidth, v.videoHeight), whole = Darts.feetIn(near, v.videoWidth, v.videoHeight) && cropFor(v, evs, samples, true);
     const plan = evs.map(e => Darts.fineTimes(e, fps, dur, ff?.pts)), total = plan.reduce((s, a) => s + a.length, 0), throws = []; let done = 0, dup = 0, bad = 0, last = null; t0 = performance.now();
     for (let k = 0; k < evs.length; k++) {
       const fr = []; for (const t of plan[k]) {
         const mt = Darts.frameTime(await seek(v, t), fps, ff?.pts); check(); let th = thumb(v, crop); if (same(th, last)) { await wait(60); th = thumb(v, crop); }
         progress(['分析第 {0} 鏢（共 {1} 鏢）', k + 1, evs.length], ++done / total, t0); if (same(th, last)) { dup++; continue; } last = th; // 同一格畫面不重複放
-        let p = pose(v, fineRoi); if (!Darts.fits(p, body)) p = pose(v, tight); if (!Darts.fits(p, body)) { bad++; continue; } if (p && !(fr.length && mt <= fr[fr.length - 1].t)) fr.push({ t: mt, p, img: snapArm(v, crop) }); live(v, p); await wait(0);
+        let p = pose(v, fineRoi); if (!Darts.fits(p, body)) p = pose(v, tight); if (!Darts.fits(p, body)) { bad++; continue; } if (p && !(fr.length && mt <= fr[fr.length - 1].t)) fr.push({ t: mt, p, img: snapArm(v, crop), full: whole && snapArm(v, whole) }); live(v, p); await wait(0);
       }
       const th = Darts.makeThrow(fr, evs[k].side); if (th) throws.push(th);
     }
     if (!throws.length) throw new Bad('有找到出手動作，但骨架抓不準。請拍到從頭到腰，整隻手臂也要在畫面裡。'); Darts.settle(throws);
     const now = performance.now(), swing = Darts.median(throws.map(t => Darts.measure(t).swing));
-    S = { file, throws, crop, clock: { fps, pts: ff?.pts, dur }, q: Darts.quality(samples, { fps, slow: swing > .45 }), samples, evs, flown: false, info: { fps, exact: !!ff?.pts, step, swing, coarse: samples.length, fine: total, dup, bad, roi: fineRoi, paintMs, sec: { load: (tLoad - T0) / 1000, coarse: (tCoarse - tLoad) / 1000, fine: (now - tCoarse) / 1000 } } };
+    S = { file, throws, crop, whole, side: evs[0].side, clock: { fps, pts: ff?.pts, dur }, q: Darts.quality(samples, { fps, slow: swing > .45 }), samples, evs, flown: false, info: { fps, exact: !!ff?.pts, step, swing, coarse: samples.length, fine: total, dup, bad, roi: fineRoi, paintMs, sec: { load: (tLoad - T0) / 1000, coarse: (tCoarse - tLoad) / 1000, fine: (now - tCoarse) / 1000 } } };
     if (found.length > 3) S.q.push(['找到 {0} 鏢，只分析前三鏢。', found.length]);
     if (throws.length < evs.length) S.q.push(['有 {0} 鏢的骨架抓不準，沒有列入。請拍到從頭到腰，整隻手臂也要在畫面裡。', evs.length - throws.length]);
-    parts = parts.filter(k => k !== 'd'); if ($('dart').checked) await flights(v, S, check); const end = performance.now();
+    parts = parts.filter(k => k !== 'd'); if ($('dart').checked || redo?.fly) await flights(v, S, check); prior = null; const end = performance.now();
     put('took', '這次分析花了 {0} 秒（下載工具 {1} 秒、分析 {2} 秒）。', Math.round((end - T0) / 1000), Math.round((tLoad - T0) / 1000), Math.round((end - tLoad) / 1000)); results();
   } catch (e) {
-    if (e instanceof Stop) return; if (!(e instanceof Bad)) console.error(e);
+    if (e instanceof Stop) return; if (!(e instanceof Bad)) console.error(e); if (back()) return tell(e instanceof Bad ? noHand(redo.side) : '分析時發生問題，維持原本的結果。請再試一次。');
     if (e instanceof Bad) put('failMsg', e.message, ...e.a); else put('failMsg', '分析時發生問題，請再試一次。如果手機記憶體不足，請先關掉其他 App。'); show('fail');
   } finally { o?.close(); if (id === job) sleep(); }
+}
+const noFly = () => { parts = parts.filter(k => k !== 'd'); if (!parts.length) parts = ['w']; };
+// 改慣用手沒成功或取消時，回到原本的結果
+function back() { if (!prior) return false; S = prior; prior = null; if (!S.flown) noFly(); results(); return true; }
+const noHand = side => side === 'R' ? '找不到右手的出手動作，維持原本的結果。如果是左右相反的自拍影片，不用改，角度一樣準。' : '找不到左手的出手動作，維持原本的結果。如果是左右相反的自拍影片，不用改，角度一樣準。', tell = s => { put('handMsg', s); $('handMsg').hidden = false; };
+function switchHand() {
+  const side = S.side === 'R' ? 'L' : 'R'; if (!Darts.findThrows(S.samples, S.info.step, side).length) return tell(noHand(side));
+  run(S.file, { side, samples: S.samples, fly: S.flown });
 }
 function results() { cur = 0; ph = 'rel'; flip = null; $('out').hidden = true; $('vout').hidden = true; show('review'); renderAll(); scrollTo(0, $('review').offsetTop - 8); countOnce(); }
 
@@ -219,17 +230,17 @@ function flyNotes() {
 }
 
 const bitmaps = new Map();
-async function bmp(f) {
-  if (bitmaps.has(f)) return bitmaps.get(f); const b = await createImageBitmap(f.img); bitmaps.set(f, b);
+async function bmp(img) {
+  if (bitmaps.has(img)) return bitmaps.get(img); const b = await createImageBitmap(img); bitmaps.set(img, b);
   if (bitmaps.size > 12) { const [k, o] = bitmaps.entries().next().value; bitmaps.delete(k); o.close(); } return b;
 }
 let drawId = 0;
 // 大小兩個畫面：全身加骨架、手部放大。放鏢還沒確認時，大畫面先放手部，才看得清楚鏢離手的那一格
 async function view(i) {
-  const st = S, th = st.throws[cur], id = ++drawId, img = await bmp(th.frames[i]); if (id !== drawId || S !== st) return;
+  const st = S, th = st.throws[cur], id = ++drawId, img = await bmp(th.frames[i].img); if (id !== drawId || S !== st) return;
   const rel = ph === 'rel', zoom = rel && (flip ?? !th.ok), draw = (cv, w, hand) => {
     cv.width = w; cv.height = Math.round(w * st.crop.h / st.crop.w); const g = cv.getContext('2d');
-    if (!hand) return Draw.frame(g, img, th, i, st.crop, { x: 0, y: 0, w, h: cv.height }, Draw.COL[cur], parts);
+    if (!hand) return Draw.frame(g, img, th, i, st.crop, { x: 0, y: 0, w, h: cv.height }, Draw.COL[cur], shown().filter(k => k !== 'c'));
     const z = img.width / st.crop.w, p = th.frames[i].s, [, E, W] = Darts.ARM[th.side], wide = st.crop.w / st.crop.h, sw = Math.min(img.width, Darts.dist(p[E], p[W]) * z * 2.4 * Math.max(1, wide)), sh = sw / wide; // 手部不畫線，方便看手指
     g.drawImage(img, Math.max(0, Math.min(img.width - sw, (p[W].x - st.crop.x) * z - sw / 2)), Math.max(0, Math.min(img.height - sh, (p[W].y - st.crop.y) * z - sh * .62)), sw, sh, 0, 0, w, cv.height);
   };
@@ -249,19 +260,27 @@ function renderAll() {
   // 同一顆按鈕跟著步驟變：確認這一鏢 → 全部確認後往下看結果
   $('ok').disabled = ph === 'rel' && th.ok && !all; $('ok').textContent = ph !== 'rel' ? T('回到放鏢') : all ? T('都確認好了，看結果 ↓') : th.ok ? T('第 {0} 鏢已確認', cur + 1) : T('第 {0} 鏢就是在這一格放鏢', cur + 1);
   $('ok').classList.toggle('main', ph === 'rel' && !th.ok); $('mk').classList.toggle('main', all && $('vout').hidden); // 主按鈕跟著步驟走：先確認，再做影片
+  const seen = [T(S.side === 'R' ? '右手出鏢' : '左手出鏢'), T(ms[0].dir > 0 ? '從右側拍' : '從左側拍'), T(legs() ? '有拍到腳' : '沒拍到腳')]; $('seenT').textContent = seen.join(T('・')); $('hand').textContent = T(S.side === 'R' ? '改成左手' : '改成右手');
+  $('bal').hidden = !legs(); if (legs()) $('balNotes').innerHTML = Darts.balance(ms).map(n => `<li class="n"><b>${n.h}</b>${n.t}</li>`).join('');
   $('fly').hidden = !S.flown; if (S.flown) { $('flyNotes').innerHTML = list(flyNotes()); }
-  document.querySelectorAll('#trk input').forEach(e => { e.checked = parts.includes(e.value); }); document.querySelectorAll('#look button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === look));
+  document.querySelectorAll('#trk input').forEach(e => { e.checked = shown().includes(e.value); }); document.querySelectorAll('#look button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === look));
   put('lookMsg', look === 'dark' ? '只有骨架和軌跡，不會出現真人和背景，適合分享。' : '會出現真人和背景。');
   $('cmpT').textContent = ms.length > 1 ? T(Draw.many(ms.length) + '比較圖') : T('軌跡圖'); clearTimeout(cmpTimer); $('dlp').removeAttribute('href'); const st = S;
-  cmpTimer = setTimeout(() => { if (S !== st) return; if (S.flown) drawArc(); Draw.compare($('cmp'), ms, notes, parts, S.throws); $('cmp').toBlob(b => { if (cmpUrl) URL.revokeObjectURL(cmpUrl); cmpUrl = URL.createObjectURL(b); $('dlp').href = cmpUrl; $('dlp').download = T('飛鏢比較圖') + '.png'; }, 'image/png'); }, 400); // 停手後才畫，逐格調整才不會卡
+  cmpTimer = setTimeout(() => { if (S !== st) return; if (S.flown) drawArc(); if (legs()) drawBal(); Draw.compare($('cmp'), ms, notes, shown(), S.throws); $('cmp').toBlob(b => { if (cmpUrl) URL.revokeObjectURL(cmpUrl); cmpUrl = URL.createObjectURL(b); $('dlp').href = cmpUrl; $('dlp').download = T('飛鏢比較圖') + '.png'; }, 'image/png'); }, 400); // 停手後才畫，逐格調整才不會卡
   if (key) document.querySelector(key)?.focus({ preventScroll: true });
   view(at);
 }
-let cmpTimer = 0, cmpUrl = '', arcId = 0;
+let cmpTimer = 0, cmpUrl = '', arcId = 0, balId = 0;
+// 重心圖：上面是全身畫面加重心線，下面一鏢一排看重心落在兩腳的哪裡
+async function drawBal() {
+  const st = S, id = ++balId, k = st.throws.length - 1, th = st.throws[k], ms = st.throws.map(Darts.measure), img = await bmp(th.frames[th.idx.set].full); if (id !== balId || S !== st) return;
+  const n = ms.length, h = Math.min(880, Math.round(720 * st.whole.h / st.whole.w)), cv = $('balC'); cv.width = 720; cv.height = h + 70 + n * 150; const c = cv.getContext('2d'); c.fillStyle = '#211b10'; c.fillRect(0, 0, 720, cv.height);
+  Draw.standing(c, img, st.throws, ms, k, st.whole, fitBox(st.whole, { x: 0, y: 0, w: 720, h })); Draw.stances(c, ms, 20, h + 14, 680, 150, 33, 200);
+}
 // 飛行圖：上面是實際畫面加弧線，下面一鏢一排看鏢身方向
 async function drawArc() {
   const st = S, id = ++arcId, ok = st.throws.filter(t => t.fly.ok), cv = $('arc'); cv.hidden = !ok.length; if (!ok.length) return;
-  const k = st.throws.lastIndexOf(ok[ok.length - 1]), p = st.throws[k].fly.pts, img = await bmp(p[p.length - 1]); if (id !== arcId || S !== st) return;
+  const k = st.throws.lastIndexOf(ok[ok.length - 1]), p = st.throws[k].fly.pts, img = await bmp(p[p.length - 1].img); if (id !== arcId || S !== st) return;
   const h = Math.round(720 * st.wide.h / st.wide.w); cv.width = 720; cv.height = h + 26 + ok.length * 118; const c = cv.getContext('2d'); c.fillStyle = '#211b10'; c.fillRect(0, 0, 720, cv.height);
   Draw.flight(c, img, st.throws, k, p.length - 1, st.wide, { x: 0, y: 0, w: 720, h }); Draw.strip(c, st.throws, 20, h + 18, 684, 118, 5, 33, 122);
 }
@@ -274,19 +293,19 @@ function setIdx(i) {
 // ── 影片輸出 ──
 const fitBox = (r, a) => { const k = Math.min(a.w / r.w, a.h / r.h), w = r.w * k, h = r.h * k; return { x: a.x + (a.w - w) / 2, y: a.y + (a.h - h) / 2, w, h }; };
 // 黑底骨架沒有真人畫面，範圍改成看得到的整個人。下面多留一點，手肘在最低處時角度數字才放得下
-function bodyArea(st) {
-  const p = st.throws.flatMap(t => t.frames.filter((_, i) => i % 4 === 0 || i === t.idx.rel).flatMap(f => Darts.DRAWN.map(i => f.r[i]).filter(q => (q.v ?? 1) > .5))), xs = p.map(q => q.x), ys = p.map(q => q.y), f = st.throws[0].fore;
+function bodyArea(st, feet) {
+  const p = st.throws.flatMap(t => t.frames.filter((_, i) => i % 4 === 0 || i === t.idx.rel).flatMap(f => (feet ? [...Darts.DRAWN, ...Darts.FEET] : Darts.DRAWN).map(i => f.r[i]).filter(q => (q.v ?? 1) > .5))), xs = p.map(q => q.x), ys = p.map(q => q.y), f = st.throws[0].fore;
   const x0 = Math.min(...xs) - f * .5, x1 = Math.max(...xs) + f * .5, y0 = Math.min(...ys) - f * .8, y1 = Math.max(...ys) + f * .8; return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 async function makeVideo() {
   if (busy) return; busy = true; $('mk').disabled = true; $('out').hidden = false; $('vout').hidden = true; $('mkbar').hidden = false; $('mkbar').value = 0; put('mkmsg', '製作中，請讓這個畫面保持開著。'); $('mk').classList.remove('main'); $('out').scrollIntoView({ behavior: glide(), block: 'nearest' });
   let rec, stream;
   try {
-    const cv = document.createElement('canvas'); cv.width = 720; cv.height = 1280; const c = cv.getContext('2d'), st = S, ts = st.throws, ms = ts.map(Darts.measure), dark = look === 'dark', on = [...parts], fly = on.includes('d') && ts.some(t => t.fly?.ok), M = Draw.many(ms.length);
+    const cv = document.createElement('canvas'); cv.width = 720; cv.height = 1280; const c = cv.getContext('2d'), st = S, ts = st.throws, ms = ts.map(Darts.measure), dark = look === 'dark', on = shown(), com = on.includes('c'), fly = on.includes('d') && ts.some(t => t.fly?.ok), M = Draw.many(ms.length);
     const type = ['video/mp4;codecs=avc1.640020', 'video/mp4;codecs=avc1.42E01F', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => window.MediaRecorder?.isTypeSupported(t));
     if (!type || !cv.captureStream) throw new Bad('這個瀏覽器不能製作影片。請改用新版 Safari 或 Chrome，或先下載比較圖。');
     const top = s => { if (dark) Draw.headDark(c, 720, 1280, s); else { Draw.bg(c, 720, 1280); Draw.head(c, 720, s); } }, foot = s => Draw.text(c, T(s), 360, 1236, 20, Draw.DIM, 'center', 500);
-    const area = dark ? bodyArea(st) : st.crop, box = fitBox(area, dark ? { x: 0, y: 90, w: 720, h: 1080 } : { x: 20, y: 168, w: 680, h: 800 }), wide = fly && fitBox(st.wide, { x: dark ? 0 : 20, y: 190, w: dark ? 720 : 680, h: 560 });
+    const area = dark ? bodyArea(st, com) : com ? st.whole : st.crop, box = fitBox(area, dark ? { x: 0, y: 90, w: 720, h: 1080 } : { x: 20, y: 168, w: 680, h: 800 }), wide = fly && fitBox(st.wide, { x: dark ? 0 : 20, y: 190, w: dark ? 720 : 680, h: 560 });
     // 時間表：架鏢快速帶過，放鏢前後逐格慢動作，放鏢停一下；有勾飛鏢就接著放飛行
     const tl = []; ts.forEach((th, k) => {
       const d = th.frames.slice(1).map((f, i) => f.t - th.frames[i].t), dense = d.filter(x => x < .1).length || 1, slow = Math.min(.14, Math.max(1 / 30, 4 / dense));
@@ -295,13 +314,13 @@ async function makeVideo() {
     });
     const dots = k => { ms.forEach((_, i) => { c.globalAlpha = i === k ? 1 : .35; Draw.dot(c, { x: 360 + (i - (ms.length - 1) / 2) * 44, y: 1170 }, 11, Draw.COL[i]); }); c.globalAlpha = 1; };
     const armPaint = async q => {
-      const th = ts[q.k], img = dark ? null : await bmp(th.frames[q.i]); top(`${Draw.nth(q.k)}　${Draw.phase(th, q.i)}`);
+      const th = ts[q.k], img = dark ? null : await bmp(com ? th.frames[q.i].full : th.frames[q.i].img); top(`${Draw.nth(q.k)}　${Draw.phase(th, q.i)}`);
       Draw.frame(c, img, th, q.i, area, box, Draw.COL[q.k], on, ms.slice(0, q.k).map((m, i) => ({ paths: dark ? m.bones : m.paths, color: Draw.COL[i] })));
       if (!dark) { ['set', 'tb', 'rel'].forEach((n, j) => { const hit = q.i >= th.idx[n], x = 140 + j * 220; Draw.text(c, T(PH[n]), x, 1040, 28, hit ? Draw.GOLD : Draw.OFF, 'center', 600, 200); Draw.text(c, hit ? Math.round(ms[q.k].ang[n]) + '°' : '–', x, 1112, 62, hit ? Draw.INK : Draw.OFF, 'center', 700); }); foot('側面 2D 估算・慢動作'); }
       dots(q.k);
     };
     const flyPaint = async q => {
-      const f = ts[q.k].fly, p = f.pts[q.j], r = Math.round(p.rel), img = dark ? null : await bmp(p); top(`${Draw.nth(q.k)}　${T('飛鏢飛行')}`); Draw.flight(c, img, ts, q.k, q.j, st.wide, wide);
+      const f = ts[q.k].fly, p = f.pts[q.j], r = Math.round(p.rel), img = dark ? null : await bmp(p.img); top(`${Draw.nth(q.k)}　${T('飛鏢飛行')}`); Draw.flight(c, img, ts, q.k, q.j, st.wide, wide);
       const y = wide.y + wide.h + (1010 - wide.y - wide.h) / 2; Draw.gauge(c, 360, y, 520, p.rel, f.dir, Draw.COL[q.k]); Draw.text(c, r > 2 ? T('鏢頭高 {0}°', r) : r < -2 ? T('鏢頭低 {0}°', -r) : T('順著飛行方向'), 360, 1060, 44, Draw.INK, 'center', 700, 640);
       if (q.j === f.pts.length - 1) Draw.text(c, T(Draw.FLY[f.cls.kind]), 360, 1124, 40, Draw.GOLD, 'center', 700, 640); foot('虛線是飛行方向'); dots(q.k);
     };
@@ -310,10 +329,11 @@ async function makeVideo() {
     if (dark && ts.length > 1) ends.push([5.5, e => {
       top(T(M + '疊在一起比')); const k = box.w / area.w, m = p => ({ x: box.x + (p.x - area.x) * k, y: box.y + (p.y - area.y) * k }), u = Math.min(1, e / 4.3);
       ts.map((th, i) => [th, i, Draw.at(th, th.frames[th.idx.rel].t + (-1.8 + 2.2 * u) * ms[i].swing)]).forEach(([th, i, f]) => {
-        const z = th.fore * k / 125, n = th.frames.indexOf(f); if (i === 0) Draw.mech(c, f.r, m, th.side, z, Draw.COL[0]); Draw.arms(on).forEach(a => { c.globalAlpha = .75; Draw.trace(c, th.frames.slice(th.idx.set, Math.min(n, th.idx.rel) + 1).map(q => m(q.rt[a])), a, Draw.COL[i], 5 * z); c.globalAlpha = 1; }); if (i) Draw.mech(c, f.r, m, th.side, z, Draw.COL[i], true);
+        const z = th.fore * k / 125, n = th.frames.indexOf(f); if (i === 0) Draw.mech(c, f.r, m, th.side, z, Draw.COL[0], false, com); Draw.arms(on).forEach(a => { c.globalAlpha = .75; Draw.trace(c, th.frames.slice(th.idx.set, Math.min(n, th.idx.rel) + 1).map(q => m(q.rt[a])), a, Draw.COL[i], 5 * z); c.globalAlpha = 1; }); if (i) Draw.mech(c, f.r, m, th.side, z, Draw.COL[i], true);
       }); ts.forEach((_, i) => { const x = 360 + (i - (ts.length - 1) / 2) * 190; Draw.dot(c, { x: x - 52, y: 1192 }, 10, Draw.COL[i]); Draw.text(c, Draw.nth(i), x - 34, 1202, 28, Draw.INK, 'left', 600, 120); });
     }]);
     else ends.push([4.5, e => { top(Draw.arms(on).length ? Draw.title(ms.length) : T('手肘角度（估算）')); Draw.paths(c, ms, { x: 28, y: 200, w: 664, h: 640 }, Math.min(1, e / 1.5), on); Draw.table(c, ms, 28, 940, 664); foot('側面 2D 估算'); }]);
+    if (com) ends.push([4.5, () => { top(T('身體重心')); Draw.stances(c, ms, 28, 300, 664, 210, 32, 200); foot('側面 2D 估算'); }]);
     if (fly) ends.push([4.5, () => { top(T('飛鏢飛行')); Draw.arcs(c, ts, { x: 28, y: 190, w: 664, h: 300 }); const y0 = 560; Draw.strip(c, ts, 28, y0, 664, 170, 6, 28, 130); let r = 0; ts.forEach(t => { if (t.fly?.ok) Draw.text(c, T(Draw.FLY[t.fly.cls.kind]), 28, y0 + r++ * 170 + 128, 27, Draw.GOLD, 'left', 700, 126); }); foot('虛線是飛行方向，數字是鏢頭高或低幾度'); }]);
     const total = tl.reduce((s, q) => s + q.s, 0) + ends.reduce((s, q) => s + q[0], 0);
     await paint(tl[0]); stream = cv.captureStream(30); rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 7e6 }); const chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
@@ -343,11 +363,11 @@ function countOnce() { try { if (localStorage.getItem('counted')) return; } catc
 counter('get');
 // 在 LINE、Facebook、Instagram 等 App 內建瀏覽器裡，才多顯示詳細提醒
 $('inapp').hidden = !/\bLine\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger/i.test(navigator.userAgent);
-const reset = () => { job++; S = null; sleep(); show('start'); scrollTo(0, 0); };
+const reset = () => { job++; S = prior = null; sleep(); show('start'); scrollTo(0, 0); };
 $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) run(f); };
 $('again1').onclick = $('again2').onclick = reset;
 // 正在補看飛鏢飛行時取消，回到已經分析好的結果，不用整支重來
-$('cancel').onclick = () => { if (!S) return reset(); job++; sleep(); S.flown = false; S.throws.forEach(t => { delete t.fly; }); parts = parts.filter(k => k !== 'd'); if (!parts.length) parts = ['w']; results(); };
+$('cancel').onclick = () => { if (prior) { job++; sleep(); back(); return; } if (!S) return reset(); job++; sleep(); S.flown = false; S.throws.forEach(t => { delete t.fly; }); noFly(); results(); };
 $('throws').onclick = e => { const b = e.target.closest('button'); if (b) { cur = +b.dataset.i; flip = null; renderAll(); } };
 $('phases').onclick = e => { const b = e.target.closest('button'); if (b) { ph = b.dataset.k; flip = null; renderAll(); } };
 $('scrub').oninput = e => setIdx(+e.target.value); $('prev').onclick = () => setIdx(S.throws[cur].idx[ph] - 1); $('next').onclick = () => setIdx(S.throws[cur].idx[ph] + 1);
@@ -356,11 +376,13 @@ $('ok').onclick = () => {
   if (ph !== 'rel') ph = 'rel'; else if (S.throws.every(t => t.ok)) return $('result').scrollIntoView({ behavior: glide() }); else { S.throws[cur].ok = true; const n = S.throws.findIndex(t => !t.ok); if (n >= 0) cur = n; }
   flip = null; renderAll();
 };
+$('hand').onclick = switchHand;
 $('del').onclick = () => { if (!confirm(T('要刪掉第 {0} 鏢嗎？刪掉後要重新分析才能找回來。', cur + 1))) return; S.throws.splice(cur, 1); cur = 0; renderAll(); };
 $('trk').onchange = e => {
-  const k = e.target.value, next = e.target.checked ? [...parts.filter(p => p !== k), k] : parts.filter(p => p !== k); $('trkMsg').hidden = true;
+  const k = e.target.value; $('trkMsg').hidden = true; if (k === 'c' && !legs()) { e.target.checked = false; put('trkMsg', '這支影片沒拍到腳，算不出重心。想看重心，請從頭拍到腳，手機放正。'); $('trkMsg').hidden = false; return; }
+  const next = shown().filter(p => p !== k); if (e.target.checked) next.push(k);
   if (!next.length) { e.target.checked = true; put('trkMsg', '至少要留一個。'); $('trkMsg').hidden = false; return; }
-  parts = next; keep.set('parts', parts.filter(p => p !== 'd').join('') || 'w'); if (k === 'd' && e.target.checked && !S.flown) return addFlights(); flip = false; renderAll();
+  parts = parts.includes('c') && !legs() ? [...next, 'c'] : next; keep.set('parts', parts.filter(p => p !== 'd').join('') || 'w'); if (k === 'd' && e.target.checked && !S.flown) return addFlights(); flip = false; renderAll();
 };
 $('look').onclick = e => { const b = e.target.closest('button'); if (b) { look = b.dataset.v; keep.set('look', look); renderAll(); } };
 $('mk').onclick = makeVideo;

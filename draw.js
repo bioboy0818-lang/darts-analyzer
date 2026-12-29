@@ -25,7 +25,7 @@ const Draw = (() => {
   function headDark(c, w, h, sub) { c.fillStyle = '#000'; c.fillRect(0, 0, w, h); brand(c, w); text(c, sub, w - 28, 50, 28, INK, 'right', 600, 420); }
 
   // 機械骨架：空心連桿加雙圈關節。看不清楚的關節不畫；u 是粗細，hot 是投擲手的顏色
-  function mech(c, s, m, side, u, hot = MINT, only = false) {
+  function mech(c, s, m, side, u, hot = MINT, only = false, feet = false) {
     const P = i => m(s[i]), ok = (...a) => a.every(i => (s[i].v ?? 1) > .5), arm = Darts.ARM[side], rest = Darts.ARM[side === 'R' ? 'L' : 'R'];
     const rod = (a, b, w, col) => { line(c, [a, b], col, w); line(c, [a, b], '#000', w * .6); line(c, [a, b], col, w * .09); };
     const joint = (p, r, col) => { dot(c, p, r, '#000'); c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.strokeStyle = col; c.lineWidth = r * .3; c.stroke(); dot(c, p, r * .36, col); };
@@ -33,6 +33,7 @@ const Draw = (() => {
     if (!only) {
       c.save(); c.globalAlpha = .5; const neck = mid(11, 12), hip = mid(23, 24), ear = mid(7, 8), R = 46 * u;
       [[rest[0], rest[1]], [rest[1], rest[2]], [23, 25], [25, 27], [24, 26], [26, 28]].forEach(([a, b]) => { if (ok(a, b)) rod(P(a), P(b), 20 * u, MINT); });
+      if (feet) [[27, 29, 31], [28, 30, 32]].forEach(([a, h, t]) => { rod(P(a), P(h), 13 * u, MINT); rod(P(a), P(t), 13 * u, MINT); rod(P(h), P(t), 15 * u, MINT); });
       if (ok(23, 24)) { line(c, [neck, hip], MINT, 12 * u, [9 * u, 7 * u]); rod(P(23), P(24), 18 * u, MINT); [23, 24].forEach(i => joint(P(i), 11 * u, MINT)); }
       const far = ok(rest[1]); if (far) rod(P(11), P(12), 18 * u, MINT); else rod(neck, P(arm[0]), 18 * u, MINT); line(c, [neck, ear], MINT, 10 * u, [7 * u, 5 * u]);
       dot(c, ear, R, '#000'); c.beginPath(); c.arc(ear.x, ear.y, R, 0, 7); c.strokeStyle = MINT; c.lineWidth = 6 * u; c.stroke();
@@ -48,16 +49,48 @@ const Draw = (() => {
     const lx = Math.min(box.x + box.w - 70 * u, Math.max(box.x + 70 * u, p[E].x)), ly = Math.min(box.y + box.h - 20 * u, p[E].y + 78 * u), s = Math.round(deg) + '°';
     c.font = `700 ${46 * u}px ${font()}`; c.textAlign = 'center'; c.lineJoin = 'round'; c.lineWidth = 8 * u; c.strokeStyle = DARK; c.strokeText(s, lx, ly); c.fillStyle = GOLD; c.fillText(s, lx, ly);
   }
+  // 身體重心：黑白相間的圓，加一條直直往下的線。gy 是地面，col 是第幾鏢的顏色
+  function weight(c, p, gy, u, col) {
+    const R = 17 * u, foot = { x: p.x, y: gy }; line(c, [p, foot], DARK, 9 * u); line(c, [p, foot], col, 5 * u, [13 * u, 8 * u]); line(c, [{ x: p.x - 20 * u, y: gy }, { x: p.x + 20 * u, y: gy }], DARK, 11 * u); line(c, [{ x: p.x - 20 * u, y: gy }, { x: p.x + 20 * u, y: gy }], col, 6 * u);
+    dot(c, p, R * 1.28, col); dot(c, p, R, DARK); c.fillStyle = INK; [0, Math.PI].forEach(a => { c.beginPath(); c.moveTo(p.x, p.y); c.arc(p.x, p.y, R, a, a + Math.PI / 2); c.closePath(); c.fill(); });
+  }
+  const floor = (st, cm) => st.ground + 2 / cm; // 腳跟、腳尖的偵測點在腳踝下方、鞋底上面約 2 公分
+  // 側面看的鞋子：a 腳跟、b 腳尖。側身站時腳尖朝著鏡頭，前後不到 min，就畫成正面看的樣子
+  function shoe(c, a, b, y, h, min, fill, st) {
+    const X = r => a + (b - a) * r, m = (a + b) / 2, r = min / 2; c.beginPath();
+    if (Math.abs(b - a) < min) { c.moveTo(m - r, y); c.lineTo(m + r, y); c.quadraticCurveTo(m + r * 1.15, y - h * .85, m, y - h); c.quadraticCurveTo(m - r * 1.15, y - h * .85, m - r, y); }
+    else { c.moveTo(X(0), y); c.lineTo(X(1), y); c.quadraticCurveTo(X(1.05), y - h * .42, X(.86), y - h * .5); c.quadraticCurveTo(X(.6), y - h * .62, X(.46), y - h); c.lineTo(X(.04), y - h); c.quadraticCurveTo(X(-.05), y - h * .4, X(0), y); }
+    c.closePath(); c.fillStyle = fill; c.fill(); c.strokeStyle = st; c.lineWidth = Math.max(2, h * .06); c.setLineDash([]); c.stroke();
+  }
+  // 每一鏢一排：兩隻腳踩在哪裡，重心落在哪裡。○ 是架鏢、● 是放鏢。fs 是字的大小，col 是左邊名字的寬度
+  function stances(c, ms, x, y, w, rowH, fs, col) {
+    const cs = ms.map(m => m.com); if (cs.some(q => !q)) return y; const d = ms[0].dir, xs = cs.flatMap(q => [q.st.front, q.st.rear].flatMap(f => [f.heel.x, f.toe.x]).concat(q.set.x, q.rel.x)), x0 = Math.min(...xs), x1 = Math.max(...xs), L = x + col, W = w - col, k = W * .9 / (x1 - x0), X = v => L + W * .05 + (v - x0) * k, r = rowH * .075;
+    text(c, T(d < 0 ? '← 往鏢靶' : '往鏢靶 →'), d < 0 ? L : x + w, y + fs, fs * .92, GOLD, d < 0 ? 'left' : 'right', 600, W * .42); text(c, T('○ 架鏢　● 放鏢'), d < 0 ? x + w : L, y + fs, fs * .85, DIM, d < 0 ? 'right' : 'left', 500, W * .54); y += fs * 1.5;
+    cs.forEach((q, i) => {
+      const yy = y + i * rowH, gy = yy + rowH * .86, h = rowH * .24, foot = (f, a, b) => shoe(c, X(f.heel.x), X(f.toe.x), gy, h, 11 / ms[i].cm * k, a, b), n = Math.round(Math.abs(q.move)); line(c, [{ x: L, y: gy }, { x: x + w, y: gy }], OFF, 3); foot(q.st.rear, '#3a3018', DIM); foot(q.st.front, '#5c4d2b', INK);
+      text(c, nth(i), x, yy + rowH * .42, fs * 1.08, INK, 'left', 600, col - 12); text(c, n < 2 ? T('幾乎沒動') : T(q.move > 0 ? '往前 {0} 公分' : '往後 {0} 公分', n), x, yy + rowH * .42 + fs * 1.3, fs, DIM, 'left', 500, col - 12);
+      const a = { x: X(q.set.x), y: yy + rowH * .14 }, b = { x: X(q.rel.x), y: yy + rowH * .36 }; line(c, [a, { x: a.x, y: gy }], COL[i], 3, [7, 6]); line(c, [b, { x: b.x, y: gy }], '#000', 7); line(c, [b, { x: b.x, y: gy }], COL[i], 4); dot(c, a, r, DARK); c.beginPath(); c.arc(a.x, a.y, r, 0, 7); c.strokeStyle = COL[i]; c.lineWidth = r * .42; c.stroke(); dot(c, b, r * 1.15, COL[i], '#fff');
+    });
+    return y + cs.length * rowH;
+  }
+  // 全身畫面加重心線：三鏢的線疊在同一張畫面上，看站的位置一不一樣。k 是用第幾鏢的畫面
+  function standing(c, img, throws, ms, k, crop, box) {
+    const th = throws[k], q = box.w / crop.w, m = p => ({ x: box.x + (p.x - crop.x) * q, y: box.y + (p.y - crop.y) * q, v: p.v }), u = box.h / 800, b = th.frames[th.idx.set].m.map(m); c.drawImage(img, box.x, box.y, box.w, box.h); body(c, b, th.side, u, true);
+    const arm = Darts.ARM[th.side], a = arm.map(i => m(th.frames[th.idx.set].s[i])); line(c, a, MINT, 3 * u); ms.forEach((e, i) => { if (i !== k) weight(c, m(e.com.set), m({ x: 0, y: floor(e.com.st, e.cm) }).y, u, COL[i]); }); weight(c, m(ms[k].com.set), m({ x: 0, y: floor(ms[k].com.st, ms[k].cm) }).y, u, COL[k]);
+  }
+  // 真人畫面上的身體骨架：半透明細線。一次畫完，線交接的地方才不會變亮。照不到的部位（v 是 0）不畫
+  function body(c, b, side, u, feet) {
+    const other = Darts.ARM[side === 'R' ? 'L' : 'R']; c.globalAlpha = .55; c.strokeStyle = MINT; c.lineWidth = 3 * u; c.lineCap = 'round'; c.beginPath();
+    [[11, 12], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [other[0], other[1]], [other[1], other[2]], ...(feet ? [[27, 29], [29, 31], [31, 27], [28, 30], [30, 32], [32, 28]] : [])].forEach(([g, h]) => { if (b[g].v > .5 && b[h].v > .5) { c.moveTo(b[g].x, b[g].y); c.lineTo(b[h].x, b[h].y); } }); c.stroke(); c.globalAlpha = 1;
+  }
   // 出手的一格。img 沒有給就是黑底骨架；crop 是影片中的範圍，box 是畫在 canvas 上的位置；past 是前面幾鏢的軌跡
   // 黑底用固定骨長的骨架（r、rt）；有真人畫面時，投擲手貼著真人（s、tr），身體用平滑過的位置（m）
   function frame(c, img, th, i, crop, box, color, parts = ['w'], past = []) {
-    const k = box.w / crop.w, m = p => ({ x: box.x + (p.x - crop.x) * k, y: box.y + (p.y - crop.y) * k, v: p.v }), f = th.frames[i], arm = Darts.ARM[th.side], [S, E, W] = arm, { set, rel } = th.idx, show = arms(parts);
+    const k = box.w / crop.w, m = p => ({ x: box.x + (p.x - crop.x) * k, y: box.y + (p.y - crop.y) * k, v: p.v }), f = th.frames[i], arm = Darts.ARM[th.side], [S, E, W] = arm, { set, rel } = th.idx, show = arms(parts), com = parts.includes('c') && th.feet && Darts.measure(th);
     c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, img ? 14 : 0); c.clip(); c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h);
     const u = img ? Math.max(box.h / 800, box.w / 1100) : th.fore * k / 125, p = (img ? f.s : f.r).map(m), b = f.m.map(m), tr = img ? 'tr' : 'rt';
-    if (img) {
-      c.drawImage(img, box.x, box.y, box.w, box.h); const other = Darts.ARM[th.side === 'R' ? 'L' : 'R']; c.globalAlpha = .55; c.strokeStyle = MINT; c.lineWidth = 3 * u; c.lineCap = 'round'; c.beginPath(); // 一次畫完，半透明的線交接處才不會變亮
-      [[11, 12], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [other[0], other[1]], [other[1], other[2]]].forEach(([g, h]) => { if (b[g].v > .5 && b[h].v > .5) { c.moveTo(b[g].x, b[g].y); c.lineTo(b[h].x, b[h].y); } }); c.stroke(); c.globalAlpha = 1; // 照不到的部位（v 是 0）不畫
-    } else mech(c, f.r, m, th.side, u);
+    if (img) { c.drawImage(img, box.x, box.y, box.w, box.h); body(c, b, th.side, u, com); } else mech(c, f.r, m, th.side, u, MINT, false, com);
+    if (com) weight(c, m(f.c), m({ x: 0, y: floor(com.com.st, com.cm) }).y, img ? u : u * 1.1, color);
     const w = (img ? 7 : 6) * u;
     past.forEach(q => { c.globalAlpha = .45; show.forEach(a => trace(c, q.paths[a].map(m), a, q.color, w * .7)); c.globalAlpha = 1; });
     if (i >= set) show.forEach(a => { trace(c, th.frames.slice(set, Math.min(i, rel) + 1).map(q => m(q[tr][a])), a, color, w); if (i >= rel) dot(c, m(th.frames[rel][tr][a]), (a === 'w' ? 9 : 7) * u, color, '#fff'); });
@@ -120,12 +153,13 @@ const Draw = (() => {
     const z = w / 664, cx = [.42, .65, .88].map(f => x + w * f); ['架鏢', '回拉', '放鏢'].forEach((s, i) => text(c, T(s), cx[i], y, 23 * z, GOLD, 'center', 600, 150 * z)); text(c, T('手肘角度（估算）'), x, y, 21 * z, DIM, 'left', 500, 185 * z);
     ms.forEach((m, i) => { const yy = y + (50 + i * 52) * z; dot(c, { x: x + 10 * z, y: yy - 11 * z }, 9 * z, COL[i]); text(c, nth(i), x + 32 * z, yy, 27 * z); ['set', 'tb', 'rel'].forEach((q, j) => text(c, Math.round(m.ang[q]) + '°', cx[j], yy, 34 * z, INK, 'center', 700)); });
   }
-  // 比較圖：依勾選的軌跡決定要畫哪些區塊，高度跟著變
+  // 比較圖：依勾選的項目決定要畫哪些區塊，高度跟著變
   function compare(cv, ms, notes, parts, throws) {
-    const w = cv.width, arm = arms(parts).length > 0, fly = parts.includes('d') && throws.some(t => t.fly?.ok), flyN = throws.filter(t => t.fly?.ok).length, rows = notes.slice(0, 4);
-    const yT = arm ? 815 : 290, yN = yT + 131 + ms.length * 52, yF = yN + rows.length * 52 + 10, H = Math.max(1350, yF + (fly ? 350 + flyN * 128 : 0) + 75); cv.height = H;
-    const c = cv.getContext('2d'); bg(c, w, H); head(c, w, arm ? title(ms.length) : T('飛鏢飛行')); paths(c, ms, { x: 42, y: 245, w: w - 84, h: 500 }, 1, parts); table(c, ms, 42, yT, w - 84);
+    const w = cv.width, arm = arms(parts).length > 0, fly = parts.includes('d') && throws.some(t => t.fly?.ok), flyN = throws.filter(t => t.fly?.ok).length, com = parts.includes('c') && ms.every(m => m.com), rows = notes.slice(0, 4);
+    const yT = arm ? 815 : 290, yN = yT + 131 + ms.length * 52, yC = yN + rows.length * 52 + 10, yF = yC + (com ? 130 + ms.length * 150 : 0), H = Math.max(1350, yF + (fly ? 350 + flyN * 128 : 0) + 75); cv.height = H;
+    const c = cv.getContext('2d'); bg(c, w, H); head(c, w, arm ? title(ms.length) : T(fly ? '飛鏢飛行' : '身體重心')); paths(c, ms, { x: 42, y: 245, w: w - 84, h: 500 }, 1, parts); table(c, ms, 42, yT, w - 84);
     const zh = window.I18N?.lang === 'zh', x2 = zh ? 380 : 500; rows.forEach((n, i) => { const y = yN + i * 52; text(c, n.ok ? '✓' : '!', 58, y, 32, n.ok ? MINT : GOLD, 'center', 700); text(c, n.h, 92, y, 30, INK, 'left', 600, x2 - 108); text(c, n.s, x2, y, 25, DIM, 'left', 500, w - 42 - x2); });
+    if (com) { text(c, T('身體重心'), 42, yC + 44, 34, GOLD); stances(c, ms, 42, yC + 62, w - 84, 150, 30, 230); }
     if (fly) {
       let y = yF + 44; text(c, T('飛鏢飛行'), 42, y, 34, GOLD); text(c, T('虛線是飛行方向，數字是鏢頭高或低幾度'), w - 42, y, 24, DIM, 'right', 500, 640); arcs(c, throws, { x: 42, y: y + 20, w: w - 84, h: 230 }); y += 268;
       strip(c, throws, 42, y, w - 84, 128, 7, 30, 160); // 判讀結果寫在每一排的名字下面
@@ -134,5 +168,5 @@ const Draw = (() => {
     text(c, T('側面 2D 估算，公分以前臂 25 公分換算'), 42, H - 25, 20, DIM, 'left', 500);
   }
   const FLY = { front: '翹鏢翼', 'front-': '輕微翹鏢翼', 'front?': '翹鏢翼', back: '翹鏢頭', straight: '順向飛行', 'straight?': '看不清楚', unsure: '看不清楚' };
-  return { COL, GOLD, INK, DIM, OFF, FLY, bg, head, headDark, brand, frame, flight, gauge, strip, arcs, mech, phase, paths, table, compare, text, dot, line, trace, many, title, nth, arms, at, signed };
+  return { COL, GOLD, INK, DIM, OFF, FLY, bg, head, headDark, brand, frame, flight, gauge, strip, arcs, stances, standing, mech, phase, paths, table, compare, text, dot, line, trace, many, title, nth, arms, at, signed };
 })();
