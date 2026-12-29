@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>飛鏢出手動作分析（測試版）</title>
-<meta name="description" content="選一段側面錄影，在自己的手機上分析飛鏢出手：手肘角度、手腕軌跡、三鏢比較。影片不會上傳。">
+<meta name="description" content="選一段側面錄影，在自己的手機上分析飛鏢出手：手肘角度、手腕軌跡、飛鏢飛行、三鏢比較。影片不會上傳。">
 <meta property="og:title" content="飛鏢出手動作分析（測試版）">
 <meta property="og:description" content="選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。影片不會上傳。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -38,11 +38,11 @@ summary{display:flex;align-items:center;min-height:44px;color:var(--mint);font-w
 svg.scene{width:100%;max-width:480px;display:block;margin:8px auto}
 progress{width:100%;height:14px;accent-color:var(--mint)}
 canvas,video{display:block;width:100%;border-radius:14px;background:#000}
-#view{width:auto;max-width:100%;max-height:62vh;margin:auto}.opt{display:flex;align-items:center;gap:10px;min-height:44px}.opt input{width:22px;height:22px;accent-color:var(--mint);flex:none}
+.opt{display:flex;align-items:center;gap:10px;min-height:44px}.opt input{width:22px;height:22px;accent-color:var(--mint);flex:none}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.row>*{flex:1 1 auto}
 .even>*{flex:1 1 0;padding:10px 4px;white-space:nowrap}
 .tab[aria-pressed=true]{border-color:var(--c,var(--gold));box-shadow:inset 0 0 0 1px var(--c,var(--gold))}
-.dot{display:inline-block;width:12px;height:12px;border-radius:9px;background:var(--c);margin-right:8px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:9px;background:var(--c);margin-right:8px}.dot.ok{width:16px;height:auto;margin-right:4px;background:none;color:var(--c);font-style:normal}
 input[type=range]{width:100%;height:44px;accent-color:var(--mint);margin:0}
 .warn{border:1px solid var(--gold);border-radius:12px;padding:12px 14px;margin:12px 0}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
@@ -52,8 +52,24 @@ td{font-size:20px;font-weight:600}td:first-child{font-size:17px}
 .notes li::before{content:"✓";position:absolute;left:4px;color:var(--mint);font-weight:700}.notes li.w::before{content:"!";color:var(--gold);left:9px}
 .notes b{display:block}
 a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--panel);color:var(--ink)}
-@media (max-height:600px) and (max-width:500px){main{padding-top:12px}svg.scene{max-width:280px}.pick{min-height:56px}}
+@media (max-height:600px) and (max-width:500px){main{padding-top:12px}.ext{margin:8px 0 10px;padding:6px 14px}svg.scene{max-width:230px;margin:4px auto}.pick{min-height:56px}}
+/* 確認每一鏢：畫面和按鍵收在同一個螢幕裡，不用上下拉 */
+.ed{display:grid;gap:10px;scroll-margin-top:8px}.stage{position:relative;width:fit-content;max-width:100%;margin:auto}
+#view{width:auto;max-width:100%;max-height:calc(100vh - 330px);max-height:calc(100svh - 312px);min-height:190px;margin:auto}
+#swap{position:absolute;bottom:8px;left:8px;width:38%;min-height:0;padding:0;border:2px solid var(--ink);border-radius:12px;overflow:hidden;line-height:0;background:#000}#swap.r{left:auto;right:8px}#swap canvas{border-radius:0}
+#swap::after{content:"⇄";position:absolute;right:4px;top:4px;width:26px;height:26px;border-radius:8px;background:rgba(20,17,11,.82);color:var(--ink);font:700 17px/26px sans-serif;text-align:center}
+.ctl{display:grid;gap:8px;align-content:start}.ctl .row,.ctl p{margin:0}.ctl .row{gap:8px;flex-wrap:nowrap}
+#phases>*{flex:1 1 auto;padding:4px 6px;line-height:1.25}#phases b{display:block;font-size:19px}
+.scr{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;gap:8px;align-items:center}.scr button{padding:0;font-size:26px;line-height:1}
+@media (min-width:640px),(orientation:landscape) and (max-height:500px){.ed{grid-template-columns:minmax(0,1fr) minmax(236px,290px);gap:16px}#view{max-height:calc(100vh - 32px);max-height:min(620px,calc(100svh - 32px))}}
+.trk{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:0 0 12px}.trk legend{padding:0;margin-bottom:6px}
+.trk label{flex:1 1 auto;display:flex;align-items:center;gap:9px;min-height:48px;padding:6px 12px;border:1px solid var(--edge);border-radius:12px;background:var(--panel);font-weight:600;cursor:pointer}.trk input{width:22px;height:22px;accent-color:var(--mint);flex:none;margin:0}
+.trk svg{width:34px;height:12px;flex:none}
+.lang{display:flex;gap:8px;justify-content:center;margin:40px 0 0}.lang button{flex:0 1 120px;padding:8px 6px}.lang button[aria-pressed=true]{background:var(--ink);color:#14110b;border-color:var(--ink)}
+.look button{line-height:1.3;white-space:normal}.look button[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}.look button[aria-pressed=true]::before{content:"✓ ";color:var(--mint)}
+html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-system,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif}
 </style>
+<script src="i18n.js?v=1"></script>
 </head>
 <body><main>
 <div class="top"><span class="brand">MILU DARTS LAB</span><span id="users" hidden></span></div>
@@ -86,8 +102,9 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 <li><b>光線充足、只有一個人</b>背後有人走動容易認錯。</li>
 </ul></details>
 <label class="pick main">選擇錄影<input id="file" type="file" accept="video/*"></label>
+<div style="margin-top:8px"><label class="opt"><input id="dart" type="checkbox"> 一起分析飛鏢飛行：手機要固定，鏢靶也要入鏡，會多花一點時間</label>
+<label class="opt"><input id="fast" type="checkbox"> 快速模式：手機太慢時再開，角度會粗一點</label></div>
 <p class="dim" style="margin-top:12px">影片只在你的手機或電腦上分析，不會上傳。第一次使用要從 jsDelivr 和 Google 下載約 45 MB 的分析工具，建議用 Wi‑Fi。手機分析約需 1 分鐘。第一次分析成功時，使用人數會加 1，不會送出影片或分析結果。</p>
-<label class="opt"><input id="fast" type="checkbox"> 快速模式：手機太慢時再開，角度會粗一點</label>
 </section>
 
 <section id="work" hidden>
@@ -103,30 +120,52 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;paddi
 <section id="review" hidden>
 <div id="quality"></div>
 <h2>確認每一鏢</h2>
-<p class="dim">自動抓的放鏢點可能差幾格。左右拉到鏢剛離開手指的那一格，再按確認。架鏢和回拉也可以調。</p>
-<div class="row even" id="throws"></div>
-<canvas id="view" role="img" aria-label="這一格的畫面和骨架" width="720" height="800"></canvas>
-<div class="row even" id="phases"></div>
-<canvas id="hand" role="img" aria-label="手部放大" width="720" height="400" style="margin-bottom:12px"></canvas>
-<input id="scrub" type="range" min="0" value="0" aria-label="逐格移動">
+<p class="dim">自動抓的放鏢點可能差幾格。拉到鏢剛離開手指的那一格，再按確認。架鏢和回拉也可以調。</p>
+<div class="ed" id="ed">
+<div class="stage"><canvas id="view" role="img" aria-label="這一格的畫面和骨架" width="720" height="800"></canvas>
+<button id="swap" aria-label="大小畫面對調" title="大小畫面對調"><canvas id="mini" width="400" height="444" aria-hidden="true"></canvas></button></div>
+<div class="ctl">
+<div class="row even" id="throws" role="group" aria-label="第幾鏢"></div>
+<div class="row even" id="phases" role="group" aria-label="動作"></div>
+<div class="scr"><button id="prev" aria-label="上一格" title="上一格">‹</button><input id="scrub" type="range" min="0" value="0" aria-label="逐格移動"><button id="next" aria-label="下一格" title="下一格">›</button></div>
+<button class="main" id="ok"></button>
 <p class="dim" id="pos" aria-live="polite"></p>
-<div class="row"><button class="main" id="ok"></button></div>
-<div class="row"><button id="prev">上一格</button><button id="next">下一格</button><button id="del">刪掉這一鏢</button></div>
-<h2>手肘角度（估算）</h2>
+</div></div>
+<div class="row"><button id="del">刪掉這一鏢</button></div>
+<h2 id="result">手肘角度（估算）</h2>
 <table><thead><tr><th scope="col">第幾鏢</th><th scope="col">架鏢</th><th scope="col">回拉</th><th scope="col">放鏢</th></tr></thead><tbody id="tbl"></tbody></table>
 <ul class="notes" id="notes"></ul>
 <p class="dim"><small>用單一側面影片推算。角度可能有幾度誤差，公分數以前臂長 25 公分換算，只適合自己和自己比較。</small></p>
-<p class="dim"><small id="took"></small></p>
-<div class="row"><button id="mk">製作標記影片</button><button id="again2">換一支影片</button></div>
-<div id="out" hidden>
-<h2>標記影片</h2><p class="dim" id="mkmsg" aria-live="polite"></p><progress id="mkbar" aria-label="影片製作進度" max="1" value="0"></progress>
-<div id="vout" hidden><video id="res" controls playsinline loop></video><div class="row"><a class="btn main" id="dlv">下載影片</a><button id="share" hidden>分享</button></div></div>
+<div id="fly" hidden>
+<h2>飛鏢飛行</h2>
+<canvas id="arc" role="img" aria-label="每一鏢的飛行路線和鏢身方向，判讀結果寫在下面" width="720" height="700"></canvas>
+<p class="dim" style="margin-top:8px">虛線是飛行方向，數字是鏢頭高或低幾度</p>
+<ul class="notes" id="flyNotes"></ul>
+<p class="dim"><small>依系統分析估算，結果請當參考。</small></p>
 </div>
 <h2 id="cmpT">三鏢比較圖</h2>
-<canvas id="cmp" role="img" aria-label="手腕軌跡和角度比較圖，數字和上面的表格相同" width="1080" height="1350"></canvas>
+<fieldset class="trk" id="trk"><legend class="dim">要顯示哪些軌跡（影片也會照這樣畫）</legend>
+<label><input type="checkbox" value="w"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M2 6H32" stroke="#f7f2e6" stroke-width="4" stroke-linecap="round"/></svg>手腕</label>
+<label><input type="checkbox" value="e"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M2 6H32" stroke="#f7f2e6" stroke-width="4" stroke-dasharray="8 5"/></svg>手肘</label>
+<label><input type="checkbox" value="s"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6H32" stroke="#f7f2e6" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 9"/></svg>肩膀</label>
+<label><input type="checkbox" value="d"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M2 6H26" stroke="#f7f2e6" stroke-width="2.5"/><path d="M23 6L32 1V11Z" fill="#f7f2e6"/></svg>飛鏢</label>
+</fieldset>
+<p class="dim" id="trkMsg" aria-live="polite" hidden></p>
+<canvas id="cmp" role="img" aria-label="軌跡和角度比較圖，數字和上面的表格相同" width="1080" height="1350"></canvas>
 <div class="row"><a class="btn" id="dlp">下載比較圖</a></div>
+<h2>製作影片</h2>
+<div class="row even look" id="look" role="group" aria-label="影片樣式"><button data-v="real">真人畫面加標記</button><button data-v="dark">黑底骨架</button></div>
+<p class="dim" id="lookMsg"></p>
+<div class="row"><button id="mk">製作影片</button></div>
+<div id="out" hidden>
+<p class="dim" id="mkmsg" aria-live="polite"></p><progress id="mkbar" aria-label="影片製作進度" max="1" value="0"></progress>
+<div id="vout" hidden><video id="res" controls playsinline loop></video><div class="row"><a class="btn main" id="dlv">下載影片</a><button id="share" hidden>分享</button></div></div>
+</div>
+<div class="row" style="margin-top:28px"><button id="again2">換一支影片</button></div>
+<p class="dim"><small id="took"></small></p>
 </section>
-<p class="dim" style="margin-top:40px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎留言告訴我手機型號和拍攝方式。</small><br><a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint);display:inline-block;padding:10px 0">到 YouTube 頻道留言</a></p>
+<div class="lang" id="lang" role="group" aria-label="語言"></div>
+<p class="dim" style="margin-top:28px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎留言告訴我手機型號和拍攝方式。</small><br><a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint);display:inline-block;padding:10px 0">到 YouTube 頻道留言</a></p>
 </main>
-<script src="analyze.js?v=5"></script><script src="draw.js?v=4"></script><script src="app.js?v=9"></script>
+<script src="lang.js?v=1"></script><script src="analyze.js?v=6"></script><script src="flight.js?v=1"></script><script src="draw.js?v=5"></script><script src="app.js?v=10"></script>
 </body></html>

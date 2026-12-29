@@ -1,53 +1,137 @@
+// 畫面：骨架、軌跡、黑底骨架、飛鏢飛行、比較圖。座標先用影片像素，畫的時候才換算
 const Draw = (() => {
-  const COL = ['#ff4d4d', '#4a9bff', '#ffd92e'], GOLD = '#e0b04c', MINT = '#8fe6c4', INK = '#f7f2e6', DIM = '#c3b796';
-  const F = '-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
-  const text = (c, s, x, y, size, col = INK, al = 'left', w = 600) => { c.font = `${w} ${size}px ${F}`; c.fillStyle = col; c.textAlign = al; c.fillText(s, x, y); };
-  const line = (c, pts, col, w) => { if (pts.length < 2) return; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.strokeStyle = col; c.lineWidth = w; c.lineCap = c.lineJoin = 'round'; c.stroke(); };
+  const COL = ['#ff4d4d', '#4a9bff', '#ffd92e'], GOLD = '#e0b04c', MINT = '#8fe6c4', INK = '#f7f2e6', DIM = '#c3b796', DARK = '#14110b', OFF = '#6d6145';
+  const font = () => window.I18N?.lang === 'ja' ? '-apple-system,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif' : '-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
+  // max：最寬可以用多少，超過就把字縮小（英文、日文比較長）
+  const text = (c, s, x, y, size, col = INK, al = 'left', w = 600, max = 0) => {
+    c.font = `${w} ${size}px ${font()}`; if (max) { const m = c.measureText(s).width; if (m > max) c.font = `${w} ${size * max / m}px ${font()}`; }
+    c.fillStyle = col; c.textAlign = al; c.fillText(s, x, y);
+  };
+  const line = (c, pts, col, w, dash) => { if (pts.length < 2) return; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.strokeStyle = col; c.lineWidth = w; c.lineCap = dash && dash[0] ? 'butt' : 'round'; c.lineJoin = 'round'; c.setLineDash(dash || []); c.stroke(); c.setLineDash([]); };
   const dot = (c, p, r, fill, st) => { c.beginPath(); c.arc(p.x, p.y, r, 0, 7); if (fill) { c.fillStyle = fill; c.fill(); } if (st) { c.strokeStyle = st; c.lineWidth = r * .45; c.stroke(); } };
+  // 軌跡的線型：手腕實線、手肘虛線、肩膀點線。顏色代表第幾鏢
+  const ARMS = ['w', 'e', 's'], NAME = { w: '手腕', e: '手肘', s: '肩膀', d: '飛鏢' }, DASH = { w: null, e: [2.2, 1.5], s: [0, 1.9] }, WIDE = { w: 1, e: .85, s: 1.05 };
+  const trace = (c, pts, part, col, w) => line(c, pts, col, w * WIDE[part], DASH[part]?.map(d => d * w));
+  const arms = parts => ARMS.filter(k => parts.includes(k)), many = n => n === 3 ? '三鏢' : n === 2 ? '兩鏢' : '這一鏢';
+  const title = n => T(many(n) + '的軌跡：架鏢 → 放鏢'), nth = i => T('第 {0} 鏢', i + 1);
+
   function bg(c, w, h) { const g = c.createLinearGradient(0, 0, w * .4, h); g.addColorStop(0, '#1b160d'); g.addColorStop(.45, '#33280f'); g.addColorStop(1, '#0f1a17'); c.fillStyle = g; c.fillRect(0, 0, w, h); }
+  function brand(c, w) { const k = w / 720; c.strokeStyle = MINT; c.lineWidth = 1.5 * k; c.beginPath(); c.roundRect(28 * k, 24 * k, 190 * k, 34 * k, 17 * k); c.stroke(); text(c, 'MILU DARTS LAB', 123 * k, 47 * k, 17 * k, MINT, 'center'); }
   function head(c, w, sub) {
-    const k = w / 720; c.strokeStyle = MINT; c.lineWidth = 1.5 * k; c.beginPath(); c.roundRect(28 * k, 24 * k, 190 * k, 34 * k, 17 * k); c.stroke();
-    text(c, 'MILU DARTS LAB', 123 * k, 47 * k, 17 * k, MINT, 'center'); text(c, '咪路老師的飛鏢記錄', w - 28 * k, 47 * k, 18 * k, DIM, 'right', 500);
-    text(c, '飛鏢出手動作分析', 28 * k, 104 * k, 40 * k, INK, 'left', 700); if (sub) text(c, sub, 28 * k, 142 * k, 25 * k, GOLD);
+    const k = w / 720; brand(c, w); text(c, T('咪路老師的飛鏢記錄'), w - 28 * k, 47 * k, 18 * k, DIM, 'right', 500);
+    text(c, T('飛鏢出手動作分析'), 28 * k, 104 * k, 40 * k, INK, 'left', 700, 664 * k); if (sub) text(c, sub, 28 * k, 142 * k, 25 * k, GOLD, 'left', 600, 664 * k);
   }
-  // 影片畫面＋骨架；box 為畫在 canvas 上的位置，crop 為影片中的範圍
-  function frame(c, img, th, i, crop, box, color, past = []) {
-    const k = box.w / crop.w, m = p => ({ x: box.x + (p.x - crop.x) * k, y: box.y + (p.y - crop.y) * k });
-    c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, 14); c.clip();
-    c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h); c.drawImage(img, box.x, box.y, box.w, box.h);
-    const u = Math.max(box.h / 800, box.w / 1100), p = th.frames[i].s.map(m), [S, E, W] = Darts.ARM[th.side];
-    const other = Darts.ARM[th.side === 'R' ? 'L' : 'R'];
-    c.globalAlpha = .55; line(c, other.map(q => p[q]), MINT, 3 * u);
-    line(c, [p[11], p[12], p[24], p[23], p[11]], MINT, 3 * u); [[24, 26, 28], [23, 25, 27]].forEach(l => line(c, l.map(q => p[q]), MINT, 3 * u)); c.globalAlpha = 1;
-    past.forEach(q => { c.globalAlpha = .45; line(c, q.path.map(m), q.color, 4 * u); c.globalAlpha = 1; });
-    const { set, rel } = th.idx;
-    if (i >= set) { line(c, th.frames.slice(set, Math.min(i, rel) + 1).map(q => m(q.w)), color, 7 * u); if (i >= rel) dot(c, m(th.frames[rel].w), 9 * u, color, '#fff'); }
-    line(c, [p[S], p[E], p[W]], '#fff', 8 * u); line(c, [p[S], p[E], p[W]], MINT, 3 * u); [S, E, W].forEach(q => dot(c, p[q], 9 * u, '#14110b', '#fff'));
-    const a1 = Math.atan2(p[S].y - p[E].y, p[S].x - p[E].x), a2 = Math.atan2(p[W].y - p[E].y, p[W].x - p[E].x); let d = a2 - a1; d = Math.atan2(Math.sin(d), Math.cos(d));
-    c.beginPath(); c.arc(p[E].x, p[E].y, 40 * u, a1, a1 + d, d < 0); c.strokeStyle = GOLD; c.lineWidth = 5 * u; c.stroke();
-    const lx = Math.min(box.x + box.w - 70 * u, Math.max(box.x + 70 * u, p[E].x)), ly = Math.min(box.y + box.h - 20 * u, p[E].y + 74 * u), s = Math.round(th.frames[i].a) + '°';
-    c.font = `700 ${46 * u}px ${F}`; c.textAlign = 'center'; c.lineWidth = 8 * u; c.strokeStyle = '#14110b'; c.strokeText(s, lx, ly); c.fillStyle = GOLD; c.fillText(s, lx, ly);
-    c.restore();
+  // 黑底影片的抬頭：只留品牌和目前是第幾鏢、什麼動作
+  function headDark(c, w, h, sub) { c.fillStyle = '#000'; c.fillRect(0, 0, w, h); brand(c, w); text(c, sub, w - 28, 50, 28, INK, 'right', 600, 420); }
+
+  // 機械骨架：空心連桿加雙圈關節。看不清楚的關節不畫；u 是粗細，hot 是投擲手的顏色
+  function mech(c, s, m, side, u, hot = MINT, only = false) {
+    const P = i => m(s[i]), ok = (...a) => a.every(i => (s[i].v ?? 1) > .5), arm = Darts.ARM[side], rest = Darts.ARM[side === 'R' ? 'L' : 'R'];
+    const rod = (a, b, w, col) => { line(c, [a, b], col, w); line(c, [a, b], '#000', w * .6); line(c, [a, b], col, w * .09); };
+    const joint = (p, r, col) => { dot(c, p, r, '#000'); c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.strokeStyle = col; c.lineWidth = r * .3; c.stroke(); dot(c, p, r * .36, col); };
+    const mid = (a, b) => ({ x: (P(a).x + P(b).x) / 2, y: (P(a).y + P(b).y) / 2 });
+    if (!only) {
+      c.save(); c.globalAlpha = .5; const neck = mid(11, 12), hip = mid(23, 24), ear = mid(7, 8), R = 46 * u;
+      [[rest[0], rest[1]], [rest[1], rest[2]], [23, 25], [25, 27], [24, 26], [26, 28]].forEach(([a, b]) => { if (ok(a, b)) rod(P(a), P(b), 20 * u, MINT); });
+      if (ok(23, 24)) { line(c, [neck, hip], MINT, 12 * u, [9 * u, 7 * u]); rod(P(23), P(24), 18 * u, MINT); [23, 24].forEach(i => joint(P(i), 11 * u, MINT)); }
+      rod(P(11), P(12), 18 * u, MINT); line(c, [neck, ear], MINT, 10 * u, [7 * u, 5 * u]);
+      dot(c, ear, R, '#000'); c.beginPath(); c.arc(ear.x, ear.y, R, 0, 7); c.strokeStyle = MINT; c.lineWidth = 6 * u; c.stroke();
+      const nose = P(0), a = Math.atan2(nose.y - ear.y, nose.x - ear.x); line(c, [{ x: ear.x + R * .35 * Math.cos(a), y: ear.y + R * .35 * Math.sin(a) }, { x: ear.x + R * 1.12 * Math.cos(a), y: ear.y + R * 1.12 * Math.sin(a) }], MINT, 5 * u);
+      [rest[0], rest[1], rest[2], 25, 26, 27, 28].forEach(i => { if (ok(i)) joint(P(i), 11 * u, MINT); }); c.restore();
+    }
+    const [S, E, W] = arm; rod(P(S), P(E), 26 * u, hot); rod(P(E), P(W), 22 * u, hot); [[S, 16], [E, 16], [W, 13]].forEach(([i, r]) => joint(P(i), r * u, only ? hot : INK));
   }
-  function phase(th, i) { const { set, tb, rel } = th.idx; return i <= set ? '架鏢、瞄準' : i <= tb ? '回拉' : i < rel ? '前揮' : i === rel ? '放鏢' : '順勢伸直'; }
-  function paths(c, ms, box, prog = 1) {
-    const all = ms.flatMap(m => m.path); const x0 = Math.min(...all.map(p => p.x)), x1 = Math.max(...all.map(p => p.x)), y0 = Math.min(...all.map(p => p.y)), y1 = Math.max(...all.map(p => p.y));
+  // 手肘角度的弧線和數字
+  function elbow(c, p, arm, deg, u, box) {
+    const [S, E, W] = arm, a1 = Math.atan2(p[S].y - p[E].y, p[S].x - p[E].x), a2 = Math.atan2(p[W].y - p[E].y, p[W].x - p[E].x); let d = a2 - a1; d = Math.atan2(Math.sin(d), Math.cos(d));
+    c.beginPath(); c.arc(p[E].x, p[E].y, 40 * u, a1, a1 + d, d < 0); c.strokeStyle = GOLD; c.lineWidth = 5 * u; c.lineCap = 'round'; c.stroke();
+    const lx = Math.min(box.x + box.w - 70 * u, Math.max(box.x + 70 * u, p[E].x)), ly = Math.min(box.y + box.h - 20 * u, p[E].y + 78 * u), s = Math.round(deg) + '°';
+    c.font = `700 ${46 * u}px ${font()}`; c.textAlign = 'center'; c.lineJoin = 'round'; c.lineWidth = 8 * u; c.strokeStyle = DARK; c.strokeText(s, lx, ly); c.fillStyle = GOLD; c.fillText(s, lx, ly);
+  }
+  // 出手的一格。img 沒有給就是黑底骨架；crop 是影片中的範圍，box 是畫在 canvas 上的位置；past 是前面幾鏢的軌跡
+  function frame(c, img, th, i, crop, box, color, parts = ['w'], past = []) {
+    const k = box.w / crop.w, m = p => ({ x: box.x + (p.x - crop.x) * k, y: box.y + (p.y - crop.y) * k, v: p.v }), f = th.frames[i], arm = Darts.ARM[th.side], [S, E, W] = arm, { set, rel } = th.idx, show = arms(parts);
+    c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, img ? 14 : 0); c.clip(); c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h);
+    const u = img ? Math.max(box.h / 800, box.w / 1100) : th.fore * k / 125, p = f.s.map(m);
+    if (img) {
+      c.drawImage(img, box.x, box.y, box.w, box.h); const other = Darts.ARM[th.side === 'R' ? 'L' : 'R']; c.globalAlpha = .55; line(c, other.map(q => p[q]), MINT, 3 * u);
+      line(c, [p[11], p[12], p[24], p[23], p[11]], MINT, 3 * u); [[24, 26, 28], [23, 25, 27]].forEach(l => line(c, l.map(q => p[q]), MINT, 3 * u)); c.globalAlpha = 1;
+    } else mech(c, f.s, m, th.side, u);
+    const w = (img ? 7 : 6) * u;
+    past.forEach(q => { c.globalAlpha = .45; show.forEach(a => trace(c, q.paths[a].map(m), a, q.color, w * .7)); c.globalAlpha = 1; });
+    if (i >= set) show.forEach(a => { trace(c, th.frames.slice(set, Math.min(i, rel) + 1).map(q => m(q.tr[a])), a, color, w); if (i >= rel) dot(c, m(th.frames[rel].tr[a]), (a === 'w' ? 9 : 7) * u, color, '#fff'); });
+    if (parts.includes('d') && th.fly?.ok && i > rel) line(c, th.fly.curve.filter(q => q.t <= f.t).map(m), color, 4 * u);
+    if (img) { line(c, [p[S], p[E], p[W]], '#fff', 8 * u); line(c, [p[S], p[E], p[W]], MINT, 3 * u); [S, E, W].forEach(q => dot(c, p[q], 9 * u, DARK, '#fff')); }
+    elbow(c, p, arm, f.a, u, box); c.restore();
+  }
+  // 一支鏢：p 是重心，g 是鏢頭往上幾度，dir 是飛行方向（-1 往左）
+  function dart(c, p, g, dir, len, col) {
+    const a = g * Math.PI / 180, nx = dir * Math.cos(a), ny = -Math.sin(a), at = (r, s = 0) => ({ x: p.x + nx * len * r - ny * len * s, y: p.y + ny * len * r + nx * len * s }), tail = at(-.4), fin = [at(-.5, .13), at(-.2, .015), at(-.2, -.015), at(-.5, -.13), at(-.44)];
+    line(c, [at(.5), tail], '#000', len * .1); line(c, [at(.32), at(-.02)], '#000', len * .13); line(c, [at(.5), tail], INK, len * .035); line(c, [at(.32), at(-.02)], DIM, len * .075);
+    c.beginPath(); fin.forEach((q, i) => i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)); c.closePath(); c.lineJoin = 'round'; c.strokeStyle = '#000'; c.lineWidth = len * .05; c.stroke(); c.fillStyle = col; c.fill();
+  }
+  // 飛行畫面：第 k 鏢飛到第 j 個取樣點；reg 是影片中的範圍
+  function flight(c, img, throws, k, j, reg, box) {
+    const q = box.w / reg.w, m = p => ({ x: box.x + (p.x - reg.x) * q, y: box.y + (p.y - reg.y) * q, v: p.v }), u = box.w / 720, th = throws[k], fl = th.fly, p = fl.pts[j];
+    c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, img ? 14 : 0); c.clip(); c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h);
+    if (img) c.drawImage(img, box.x, box.y, box.w, box.h); else mech(c, at(th, p.t).s, m, th.side, th.fore * q / 125);
+    throws.forEach((t, i) => { if (i < k && t.fly?.ok) { c.globalAlpha = .55; line(c, t.fly.curve.map(m), COL[i], 3 * u); c.globalAlpha = 1; } });
+    const now = fl.curve.filter(e => e.t <= p.t).map(m); line(c, now, '#000', 7 * u); line(c, now, COL[k], 4 * u); dart(c, m(p), p.g, fl.dir, Math.max(54 * u, .17 * fl.S * q), COL[k]); c.restore();
+  }
+  const at = (th, t) => th.frames.reduce((b, f) => Math.abs(f.t - t) < Math.abs(b.t - t) ? f : b);
+  // 鏢身和飛行方向的大圖示
+  function gauge(c, x, y, w, rel, dir, col) {
+    const h = w / 2; line(c, [{ x: x - h, y }, { x: x + h, y }], OFF, 3, [12, 9]); line(c, [{ x: x + dir * (h - 16), y: y - 11 }, { x: x + dir * h, y }, { x: x + dir * (h - 16), y: y + 11 }], OFF, 3);
+    dart(c, { x, y }, rel, dir, w * .62, col);
+  }
+  const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '°';
+  // 每一鏢一排，從離手到上靶的鏢身角度。N 是一排畫幾支，fs 是字的大小，col 是左邊名字的寬度
+  function strip(c, throws, x, y, w, rowH, N = 7, fs = 23, col = 96) {
+    const fl = throws.map((t, i) => [t.fly, i]).filter(([f]) => f?.ok); if (!fl.length) return y; const dir = fl[0][0].dir, step = (w - col) / N;
+    fl.forEach(([f, i], r) => {
+      const yy = y + r * rowH, cy = yy + rowH * .33; text(c, nth(i), x, yy + rowH * .33 + fs * .36, fs * 1.08, INK, 'left', 600, col - 8);
+      for (let n = 0; n < N; n++) {
+        const a = f.pts[Math.round(n * (f.pts.length - 1) / (N - 1))], cx = dir < 0 ? x + w - (n + .5) * step : x + col + (n + .5) * step;
+        line(c, [{ x: cx - step * .44, y: cy }, { x: cx + step * .44, y: cy }], OFF, 2, [6, 5]); dart(c, { x: cx, y: cy }, a.rel, dir, Math.min(step * .74, rowH), COL[i]); text(c, signed(Math.round(a.rel)), cx, yy + rowH * .93, fs, DIM, 'center', 500);
+      }
+    });
+    return y + fl.length * rowH;
+  }
+  // 三鏢的飛行弧線疊在一起
+  function arcs(c, throws, box) {
+    const fs = throws.map((t, i) => [t.fly, i]).filter(([f]) => f?.ok); if (!fs.length) return; const all = fs.flatMap(([f]) => f.curve), x0 = Math.min(...all.map(p => p.x)), x1 = Math.max(...all.map(p => p.x)), y0 = Math.min(...all.map(p => p.y)), y1 = Math.max(...all.map(p => p.y));
+    const k = Math.min(box.w * .94 / (x1 - x0 || 1), box.h * .8 / (y1 - y0 || 1)), ox = box.x + (box.w - (x1 - x0) * k) / 2, oy = box.y + (box.h - (y1 - y0) * k) / 2, m = p => ({ x: ox + (p.x - x0) * k, y: oy + (p.y - y0) * k }), z = box.w / 720;
+    fs.forEach(([f, i]) => { line(c, f.curve.map(m), COL[i], 5 * z); const e = f.pts[f.pts.length - 1]; dart(c, m(e), e.g, f.dir, 62 * z, COL[i]); dot(c, m(f.curve[0]), 6 * z, COL[i], '#fff'); });
+  }
+  function phase(th, i) { const { set, tb, rel } = th.idx; return T(i <= set ? '架鏢、瞄準' : i <= tb ? '回拉' : i < rel ? '前揮' : i === rel ? '放鏢' : '順勢伸直'); }
+  function paths(c, ms, box, prog = 1, parts = ['w']) {
+    const show = arms(parts); if (!show.length) return;
+    const all = ms.flatMap(m => show.flatMap(a => m.paths[a])), x0 = Math.min(...all.map(p => p.x)), x1 = Math.max(...all.map(p => p.x)), y0 = Math.min(...all.map(p => p.y)), y1 = Math.max(...all.map(p => p.y));
     const pad = .16, k = Math.min(box.w * (1 - 2 * pad) / (x1 - x0 || 1), box.h * (1 - 2 * pad) / (y1 - y0 || 1)), ox = box.x + (box.w - (x1 - x0) * k) / 2, oy = box.y + (box.h - (y1 - y0) * k) / 2;
     const m = p => ({ x: ox + (p.x - x0) * k, y: oy + (p.y - y0) * k }), z = box.w / 720;
-    ms.forEach((q, i) => { const pts = q.path.slice(0, Math.max(2, Math.ceil(q.path.length * prog))).map(m); c.globalAlpha = .9; line(c, pts, COL[i], 7 * z); c.globalAlpha = 1; dot(c, m(q.path[0]), 8 * z, null, COL[i]); if (prog >= 1) dot(c, m(q.relW), 11 * z, COL[i], '#fff'); });
-    const d = ms[0].dir; text(c, d < 0 ? '← 往鏢靶' : '往鏢靶 →', d < 0 ? box.x : box.x + box.w, box.y + 24 * z, 23 * z, GOLD, d < 0 ? 'left' : 'right');
-    text(c, '○ 架鏢　● 放鏢', d < 0 ? box.x + box.w : box.x, box.y + 24 * z, 21 * z, DIM, d < 0 ? 'right' : 'left', 500);
+    ms.forEach((q, i) => show.forEach(a => { const src = q.paths[a], pts = src.slice(0, Math.max(2, Math.ceil(src.length * prog))).map(m); c.globalAlpha = .9; trace(c, pts, a, COL[i], 7 * z); c.globalAlpha = 1; dot(c, m(src[0]), 8 * z, null, COL[i]); if (prog >= 1) dot(c, m(src[src.length - 1]), 11 * z, COL[i], '#fff'); }));
+    const d = ms[0].dir; text(c, T(d < 0 ? '← 往鏢靶' : '往鏢靶 →'), d < 0 ? box.x : box.x + box.w, box.y + 24 * z, 23 * z, GOLD, d < 0 ? 'left' : 'right');
+    text(c, T('○ 架鏢　● 放鏢'), d < 0 ? box.x + box.w : box.x, box.y + 24 * z, 21 * z, DIM, d < 0 ? 'right' : 'left', 500);
+    if (show.length > 1) legend(c, show, box.x, box.y + box.h - 6 * z, z); else text(c, T(NAME[show[0]]), box.x, box.y + box.h - 6 * z, 21 * z, DIM, 'left', 500);
   }
+  function legend(c, show, x, y, z) { show.forEach(a => { trace(c, [{ x: x + 4 * z, y: y - 7 * z }, { x: x + 56 * z, y: y - 7 * z }], a, INK, 6 * z); text(c, T(NAME[a]), x + 68 * z, y, 21 * z, DIM, 'left', 500); x += 68 * z + c.measureText(T(NAME[a])).width + 30 * z; }); }
   function table(c, ms, x, y, w) {
-    const z = w / 664, cx = [.42, .65, .88].map(f => x + w * f); ['架鏢', '回拉', '放鏢'].forEach((s, i) => text(c, s, cx[i], y, 23 * z, GOLD, 'center')); text(c, '手肘角度（估算）', x, y, 21 * z, DIM, 'left', 500);
-    ms.forEach((m, i) => { const yy = y + (50 + i * 52) * z; dot(c, { x: x + 10 * z, y: yy - 11 * z }, 9 * z, COL[i]); text(c, `第 ${i + 1} 鏢`, x + 32 * z, yy, 27 * z); ['set', 'tb', 'rel'].forEach((q, j) => text(c, Math.round(m.ang[q]) + '°', cx[j], yy, 34 * z, INK, 'center', 700)); });
+    const z = w / 664, cx = [.42, .65, .88].map(f => x + w * f); ['架鏢', '回拉', '放鏢'].forEach((s, i) => text(c, T(s), cx[i], y, 23 * z, GOLD, 'center', 600, 150 * z)); text(c, T('手肘角度（估算）'), x, y, 21 * z, DIM, 'left', 500, 185 * z);
+    ms.forEach((m, i) => { const yy = y + (50 + i * 52) * z; dot(c, { x: x + 10 * z, y: yy - 11 * z }, 9 * z, COL[i]); text(c, nth(i), x + 32 * z, yy, 27 * z); ['set', 'tb', 'rel'].forEach((q, j) => text(c, Math.round(m.ang[q]) + '°', cx[j], yy, 34 * z, INK, 'center', 700)); });
   }
-  const many = n => n === 3 ? '三鏢' : n === 2 ? '兩鏢' : '這一鏢';
-  function compare(cv, ms, notes) {
-    const c = cv.getContext('2d'), w = cv.width; bg(c, w, cv.height); head(c, w, many(ms.length) + '手腕軌跡：架鏢 → 放鏢');
-    paths(c, ms, { x: 42, y: 245, w: w - 84, h: 500 }); table(c, ms, 42, 815, w - 84);
-    let y = 1102; notes.slice(0, 4).forEach(n => { text(c, n.ok ? '✓' : '!', 58, y, 32, n.ok ? MINT : GOLD, 'center', 700); text(c, n.h, 92, y, 30); text(c, n.s, 380, y, 25, DIM, 'left', 500); y += 52; });
-    text(c, '側面 2D 估算，公分以前臂 25 公分換算', 42, 1325, 20, DIM, 'left', 500);
+  // 比較圖：依勾選的軌跡決定要畫哪些區塊，高度跟著變
+  function compare(cv, ms, notes, parts, throws) {
+    const w = cv.width, arm = arms(parts).length > 0, fly = parts.includes('d') && throws.some(t => t.fly?.ok), flyN = throws.filter(t => t.fly?.ok).length, rows = notes.slice(0, 4);
+    const yT = arm ? 815 : 290, yN = yT + 131 + ms.length * 52, yF = yN + rows.length * 52 + 10, H = Math.max(1350, yF + (fly ? 350 + flyN * 128 : 0) + 75); cv.height = H;
+    const c = cv.getContext('2d'); bg(c, w, H); head(c, w, arm ? title(ms.length) : T('飛鏢飛行')); paths(c, ms, { x: 42, y: 245, w: w - 84, h: 500 }, 1, parts); table(c, ms, 42, yT, w - 84);
+    const zh = window.I18N?.lang === 'zh', x2 = zh ? 380 : 500; rows.forEach((n, i) => { const y = yN + i * 52; text(c, n.ok ? '✓' : '!', 58, y, 32, n.ok ? MINT : GOLD, 'center', 700); text(c, n.h, 92, y, 30, INK, 'left', 600, x2 - 108); text(c, n.s, x2, y, 25, DIM, 'left', 500, w - 42 - x2); });
+    if (fly) {
+      let y = yF + 44; text(c, T('飛鏢飛行'), 42, y, 34, GOLD); text(c, T('虛線是飛行方向，數字是鏢頭高或低幾度'), w - 42, y, 24, DIM, 'right', 500, 640); arcs(c, throws, { x: 42, y: y + 20, w: w - 84, h: 230 }); y += 268;
+      strip(c, throws, 42, y, w - 84, 128, 7, 30, 160); // 判讀結果寫在每一排的名字下面
+      throws.filter(t => t.fly?.ok).forEach((t, i) => text(c, T(FLY[t.fly.cls.kind]), 42, y + i * 128 + 104, 28, GOLD, 'left', 600, 156));
+    }
+    text(c, T('側面 2D 估算，公分以前臂 25 公分換算'), 42, H - 25, 20, DIM, 'left', 500);
   }
-  return { COL, GOLD, INK, DIM, bg, head, frame, phase, paths, table, compare, text, dot, many };
+  const FLY = { front: '前旋', 'front-': '輕微前旋', 'front?': '前旋', back: '後旋', straight: '順向飛行', 'straight?': '看不清楚', unsure: '看不清楚' };
+  return { COL, GOLD, INK, DIM, OFF, FLY, bg, head, headDark, brand, frame, flight, gauge, strip, arcs, mech, phase, paths, table, compare, text, dot, line, trace, many, title, nth, arms, at, signed };
 })();

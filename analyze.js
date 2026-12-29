@@ -1,6 +1,7 @@
 // 純計算：從骨架座標找出每一鏢、三個時間點、角度與評語。座標單位都是影片像素。
 const Darts = (() => {
   const ARM = { R: [12, 14, 16], L: [11, 13, 15] };
+  const tr = (s, ...a) => typeof T === 'function' ? T(s, ...a) : s.replace(/\{(\d)\}/g, (_, i) => a[i] ?? ''); // 沒有載入語言檔時（離線檢查）用中文
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
   function angle(s, e, w) {
@@ -80,7 +81,8 @@ const Darts = (() => {
   }
   function makeThrow(frames, side) {
     const fr = frames.filter(f => f.p); if (fr.length < 8) return null;
-    const sm = smooth(fr); fr.forEach((f, i) => { f.s = sm[i]; f.a = armAngle(f.s, side); });
+    const sm = smooth(fr), sure = sm[0].map((_, k) => median(fr.map(f => f.p[k].v))); // 每個關節看不看得清楚，整鏢用同一個值，骨架才不會忽隱忽現
+    fr.forEach((f, i) => { f.s = sm[i]; f.s.forEach((q, k) => { q.v = sure[k]; }); f.a = armAngle(f.s, side); });
     const n = fr.length;
     let rel = 1, best = -1;
     for (let i = 1; i < n - 1; i++) {
@@ -99,15 +101,23 @@ const Darts = (() => {
       const fast = 0.85 * sv(top1); let a = top1, b = top1; while (a > tb + 1 && sv(a - 1) > fast) a--; while (b < n - 2 && sv(b + 1) > fast) b++;
       const mid = (fr[a].t + fr[b].t) / 2; rel = a; for (let i = a; i <= b; i++) if (Math.abs(fr[i].t - mid) <= Math.abs(fr[rel].t - mid) + 1e-6) rel = i;
     }
+    // 骨架抓錯時會出現人做不到的角度（人沒有完整入鏡時常見），這種不列入
+    if (fr[tb].a < 25 || fr[tb].a > 100 || fr[rel].a < 80 || fr[rel].a - fr[tb].a < 25) return null;
     // 架鏢：回拉開始之前的那一格
     let top = tb;
     for (let i = tb - 1; i >= 0; i--) { if (fr[i].a > fr[top].a) top = i; else if (fr[i].a < fr[top].a - 2.5) break; if (fr[top].a > 100) break; }
     let set = top;
     for (let i = top; i < tb; i++) if (fr[i].a > fr[top].a - 0.25 * (fr[top].a - fr[tb].a)) set = i; else break;
-    // 畫軌跡用的手腕位置：依揮鏢快慢再平滑一次，去掉偵測的小抖動
-    const sg = 0.05 * Math.max(0.05, fr[rel].t - fr[tb].t), W = ARM[side][2];
-    fr.forEach(f => { let x = 0, y = 0, k = 0; fr.forEach(q => { const d = (q.t - f.t) / sg; if (Math.abs(d) < 3) { const g = Math.exp(-d * d / 2); x += q.s[W].x * g; y += q.s[W].y * g; k += g; } }); f.w = { x: x / k, y: y / k }; });
-    return { side, frames: fr, idx: { set, tb, rel } };
+    // 畫軌跡用的位置（w 手腕、e 手肘、s 肩膀）：依揮鏢快慢再平滑一次，去掉偵測的小抖動
+    const swing = Math.max(0.05, fr[rel].t - fr[tb].t), [SH, EL, W] = ARM[side], put = (id, sg, at) => {
+      const out = fr.map(f => { let x = 0, y = 0, k = 0; fr.forEach((q, i) => { const d = (q.t - f.t) / sg; if (Math.abs(d) < 3) { const g = Math.exp(-d * d / 2), p = at(q, i); x += p.x * g; y += p.y * g; k += g; } }); return { x: x / k, y: y / k }; });
+      fr.forEach((f, i) => { (f.tr ||= {})[id] = out[i]; });
+    };
+    put('w', 0.05 * swing, q => q.s[W]); put('e', 0.08 * swing, q => q.s[EL]);
+    // 肩膀在手臂快伸直時會誤跳好幾公分：先取前後一小段的中位數，再平滑
+    const calm = fr.map(f => { const g = fr.filter(q => Math.abs(q.t - f.t) <= 0.3 * swing).map(q => q.s[SH]); return { x: median(g.map(p => p.x)), y: median(g.map(p => p.y)) }; });
+    put('s', 0.15 * swing, (_, i) => calm[i]); fr.forEach(f => { f.w = f.tr.w; });
+    return { side, frames: fr, idx: { set, tb, rel }, fore: median(fr.slice(tb, rel + 1).map(q => dist(q.s[EL], q.s[W]))) }; // fore＝前臂長（像素）
   }
   function measure(th) {
     const [S, E, W] = ARM[th.side], f = th.frames, { set, tb, rel } = th.idx;
@@ -121,37 +131,39 @@ const Darts = (() => {
       sway: (median(late) - at(set)[S].x) * dir * cm,
       dpf: Math.abs(f[Math.min(f.length - 1, rel + 1)].a - f[rel - 1].a) / 2,
       swing: f[rel].t - f[tb].t,
-      path: f.slice(set, rel + 1).map(q => q.w)
+      paths: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.tr[k])]))
     };
   }
   const range = a => Math.max(...a) - Math.min(...a), r0 = x => Math.round(x);
+  // 評語：ok 是打勾或驚嘆號，h 標題，t 網頁用的完整句子，s 圖片用的短句
   function comments(ms, confirmed) {
-    const out = [], add = (ok, h, t, s) => out.push({ ok, h, t, s }); // t 網頁用的完整句子，s 圖片用的短句
+    const out = [], add = (ok, h, t, s) => out.push({ ok, h: tr(h), t, s });
     if (ms.length > 1) {
-      const cm = median(ms.map(m => m.cm)), names = ms.length === 3 ? '三鏢' : '兩鏢';
+      const cm = median(ms.map(m => m.cm)), names = tr(ms.length === 3 ? '三鏢' : '兩鏢');
       const rough = median(ms.map(m => m.dpf)), sure = rough <= 8 && confirmed;
-      if (rough <= 8 && !confirmed) add(false, '放鏢點還沒確認', '自動抓的放鏢點可能差幾格，角度會差 10° 以上。每一鏢都確認後，才會比較放鏢角度和位置。', '放鏢角度僅供參考');
-      if (rough > 8) add(false, '放鏢角度只能粗看', `這支影片在放鏢時，一格就差約 ${r0(rough)}°。想比較放鏢點，請用慢動作拍。`, `一格就差約 ${r0(rough)}°，請用慢動作拍`);
+      if (rough <= 8 && !confirmed) add(false, '放鏢點還沒確認', tr('自動抓的放鏢點可能差幾格，角度會差 10° 以上。每一鏢都確認後，才會比較放鏢角度和位置。'), tr('放鏢角度僅供參考'));
+      if (rough > 8) add(false, '放鏢角度只能粗看', tr('這支影片在放鏢時，一格就差約 {0}°。想比較放鏢點，請用慢動作拍。', r0(rough)), tr('一格就差約 {0}°，請用慢動作拍', r0(rough)));
       const rr = range(ms.map(m => r0(m.ang.rel))), lim = Math.max(6, 1.5 * rough); // 時間點本來就可能差一格
-      if (sure) add(rr <= lim, rr <= lim ? '放鏢角度一致' : '放鏢角度差比較多', `${names}放鏢時手肘角度相差 ${rr}°` + (rr <= lim ? '。' : '，試著每次在同一個位置放開。'), `相差 ${rr}°`);
-      const tr = range(ms.map(m => r0(m.ang.tb)));
-      add(tr <= 5, tr <= 5 ? '回拉深度一致' : '回拉深度不太一樣', `${names}回拉最深時相差 ${tr}°` + (tr <= 5 ? '。' : '，回拉的終點可以找一個固定的感覺。'), `最深時相差 ${tr}°`);
+      if (sure) add(rr <= lim, rr <= lim ? '放鏢角度一致' : '放鏢角度差比較多', tr(rr <= lim ? '{0}放鏢時手肘角度相差 {1}°。' : '{0}放鏢時手肘角度相差 {1}°，試著每次在同一個位置放開。', names, rr), tr('相差 {0}°', rr));
+      const tr0 = range(ms.map(m => r0(m.ang.tb)));
+      add(tr0 <= 5, tr0 <= 5 ? '回拉深度一致' : '回拉深度不太一樣', tr(tr0 <= 5 ? '{0}回拉最深時相差 {1}°。' : '{0}回拉最深時相差 {1}°，回拉的終點可以找一個固定的感覺。', names, tr0), tr('最深時相差 {0}°', tr0));
       let d = 0; ms.forEach((a, i) => ms.forEach((b, j) => { if (j > i) d = Math.max(d, dist(a.relW, b.relW)); }));
-      d *= cm; if (sure) add(d <= 3, d <= 3 ? '放鏢位置集中' : '放鏢位置比較分散', `放鏢時手腕位置最多差約 ${d.toFixed(1)} 公分。`, `手腕位置最多差約 ${d.toFixed(1)} 公分`);
+      d *= cm; if (sure) add(d <= 3, d <= 3 ? '放鏢位置集中' : '放鏢位置比較分散', tr('放鏢時手腕位置最多差約 {0} 公分。', d.toFixed(1)), tr('手腕位置最多差約 {0} 公分', d.toFixed(1)));
     }
-    const sw = Math.max(...ms.map(m => Math.abs(m.sway)));
-    add(sw <= 3, sw <= 3 ? '肩膀穩定' : '肩膀移動比較多', `架鏢到放鏢，肩膀前後移動最多約 ${sw.toFixed(1)} 公分。`, `前後移動最多約 ${sw.toFixed(1)} 公分`);
-    const el = Math.max(...ms.map(m => Math.abs(m.elbowUp)));
-    add(true, '手肘高度', `前揮到放鏢，手肘高度變化最多約 ${el.toFixed(1)} 公分。`, `前揮時變化最多約 ${el.toFixed(1)} 公分`);
+    const sw = Math.max(...ms.map(m => Math.abs(m.sway))).toFixed(1);
+    add(sw <= 3, sw <= 3 ? '肩膀穩定' : '肩膀移動比較多', tr('架鏢到放鏢，肩膀前後移動最多約 {0} 公分。', sw), tr('前後移動最多約 {0} 公分', sw));
+    const el = Math.max(...ms.map(m => Math.abs(m.elbowUp))).toFixed(1);
+    add(true, '手肘高度', tr('前揮到放鏢，手肘高度變化最多約 {0} 公分。', el), tr('前揮時變化最多約 {0} 公分', el));
     return out;
   }
+  // 拍攝提醒：回傳 [原文, 數字…]，顯示時才翻譯，切換語言才跟得上
   function quality(samples, info) {
     const q = [], ok = samples.filter(s => s.p);
     if (ok.length) {
       const ratio = median(ok.map(s => Math.abs(s.p[11].x - s.p[12].x) / (Math.abs((s.p[23].y + s.p[24].y) / 2 - (s.p[11].y + s.p[12].y) / 2) || 1)));
-      if (ratio > 0.75) q.push('看起來不是正側面，角度會不準。鏡頭請和投擲方向垂直。');
+      if (ratio > 0.75) q.push(['看起來不是正側面，角度會不準。鏡頭請和投擲方向垂直。']);
     }
-    if (info.fps < 45 && !info.slow) q.push(`這支影片約 ${Math.round(info.fps)} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。`);
+    if (info.fps < 45 && !info.slow) q.push(['這支影片約 {0} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。', Math.round(info.fps)]);
     return q;
   }
   return { ARM, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, makeThrow, measure, comments, quality };
