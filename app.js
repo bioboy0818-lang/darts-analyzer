@@ -93,7 +93,7 @@ const same = (a, b) => { if (!a || !b) return false; for (let i = 0; i < a.lengt
 function live(v, p) {
   const c = $('live'), g = c.getContext('2d'), k = c.width / v.videoWidth; const h = Math.round(v.videoHeight * k); if (c.height !== h) c.height = h;
   g.drawImage(v, 0, 0, c.width, h); if (!p) return; g.strokeStyle = '#8fe6c4'; g.lineWidth = 4; g.lineCap = 'round';
-  [[11, 13, 15], [12, 14, 16], [11, 12, 24, 23, 11]].forEach(l => { g.beginPath(); l.forEach((q, i) => g[i ? 'lineTo' : 'moveTo'](p[q].x * k, p[q].y * k)); g.stroke(); });
+  [[11, 13], [13, 15], [12, 14], [14, 16], [11, 12], [12, 24], [24, 23], [23, 11]].forEach(l => { if (l.some(q => p[q].v < .5)) return; g.beginPath(); l.forEach((q, i) => g[i ? 'lineTo' : 'moveTo'](p[q].x * k, p[q].y * k)); g.stroke(); }); // 看不清楚的部位不畫。這裡還不知道哪隻是投擲手，門檻放低一點
 }
 function progress(stage, f, t0) {
   put('stage', ...stage); $('bar').value = f; const s = (performance.now() - t0) / 1000;
@@ -101,8 +101,8 @@ function progress(stage, f, t0) {
 }
 // 畫面範圍：把每一鏢的頭、手臂、腰都包進來，三鏢共用同一個範圍
 function cropFor(v, evs, samples) {
-  const pts = [];
-  samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + .8)).forEach(s => [0, 7, 8, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24].forEach(i => { if (s.p[i].v > .4) pts.push(s.p[i]); }));
+  const pts = [], far = evs[0].side === 'R' ? [13, 15, 19] : [14, 16, 20]; // far：另一隻手，被擋住時位置是猜的，不能算進來
+  samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + .8)).forEach(s => [0, 7, 8, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24].forEach(i => { if (s.p[i].v > (far.includes(i) ? Darts.SEEN : .4)) pts.push(s.p[i]); }));
   const W = v.videoWidth, H = v.videoHeight, cl = (x, a, b) => Math.min(b, Math.max(a, x)); if (!pts.length) return { x: 0, y: 0, w: W, h: H };
   let x0 = Math.min(...pts.map(p => p.x)), x1 = Math.max(...pts.map(p => p.x)), y0 = Math.min(...pts.map(p => p.y)), y1 = Math.max(...pts.map(p => p.y));
   const mx = (x1 - x0) * .12, my = (y1 - y0) * .16; x0 -= mx; x1 += mx; y0 -= my * 1.4; y1 += my;

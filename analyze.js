@@ -111,7 +111,7 @@ const Darts = (() => {
     const w = raw.map(x => Math.min(1, x / 0.2)); // 只有真的抓錯的格子才降權；看不清楚但位置正確的照用，揮鏢那幾格才不會被抹平
     const [S, E, W] = ARM[side], [S2, E2, W2] = ARM[side === 'R' ? 'L' : 'R'], swing = Math.max(0.05, fr[idx.rel].t - fr[idx.tb].t), t0 = fr[idx.tb].t - 0.5 * swing, t1 = fr[idx.rel].t + 0.8 * swing;
     fr.forEach((f, i) => { // 揮鏢那一段手很快，平滑要輕；瞄準和收手時重一點，身體最重
-      const calm = ease(Math.max(t0 - f.t, f.t - t1) / swing, 0, 1.2), arm = reach(fr, w, i, swing * (0.13 + 0.37 * calm), 1.9), sh = reach(fr, w, i, swing * (0.3 + 0.3 * calm), 2.6), rest = reach(fr, w, i, swing * 0.6, 2.6);
+      const calm = ease(Math.max(t0 - f.t, f.t - t1) / swing, 0, 1.2), arm = reach(fr, w, i, swing * (0.13 + 0.37 * calm), dense[i] ? 1.9 : 1.3), sh = reach(fr, w, i, swing * (0.3 + 0.3 * calm), 2.6), rest = reach(fr, w, i, swing * 0.6, 2.6);
       f.m = f.s.map(q => ({ ...q })); DRAWN.forEach(k => Object.assign(f.m[k], blend(fr, k, w, i, k === E || k === W ? arm : k === S ? sh : rest)));
     });
     const mid = (p, a, b) => ({ x: (p[a].x + p[b].x) / 2, y: (p[a].y + p[b].y) / 2 }), neck = p => mid(p, 11, 12), hip = p => mid(p, 23, 24), ear = p => mid(p, 7, 8);
@@ -130,7 +130,7 @@ const Darts = (() => {
     const fr = frames.filter(f => f.p); if (fr.length < 8) return null;
     // 抓錯的格子先用前後可信的格子補回來，再算角度
     const sure = fr[0].p.map((_, k) => median(fr.map(f => f.p[k].v))), good = trust(fr, side); // sure：每個關節看不看得清楚，整鏢用同一個值，骨架才不會忽隱忽現
-    const sm = smooth(fr.map((f, i) => { if (good.w[i] >= 0.1) return f; const h = reach(fr, good.w, i, 1.2 * good.d0, 1.5, false); return { p: f.p.map((q, k) => ({ ...blend(fr, k, good.w, i, h, false), v: q.v })) }; }));
+    const fixed = fr.map((f, i) => { if (good.w[i] >= 0.1) return f; const h = reach(fr, good.w, i, 1.2 * good.d0, 1.5, false); return { p: f.p.map((q, k) => ({ ...blend(fr, k, good.w, i, h, false), v: q.v })) }; }), sm = smooth(fixed);
     fr.forEach((f, i) => { f.s = sm[i]; f.s.forEach((q, k) => { q.v = sure[k]; }); f.a = armAngle(f.s, side); });
     const n = fr.length;
     let rel = 1, best = -1;
@@ -153,8 +153,14 @@ const Darts = (() => {
     // 骨架抓錯時會出現人做不到的角度（人沒有完整入鏡時常見），這種不列入
     if (fr[tb].a < 25 || fr[tb].a > 100 || fr[rel].a < 80 || fr[rel].a - fr[tb].a < 25) return null;
     // 架鏢：回拉開始之前的那一格
-    let top = tb;
-    for (let i = tb - 1; i >= 0; i--) { if (fr[i].a > fr[top].a) top = i; else if (fr[i].a < fr[top].a - 2.5) break; if (fr[top].a > 100) break; }
+    let top = tb, peak = false;
+    for (let i = tb - 1; i >= 0; i--) { if (fr[i].a > fr[top].a) top = i; else if (fr[i].a < fr[top].a - 2.5) { peak = true; break; } if (fr[top].a > 100) break; }
+    // 有些人是一路把手折進來就瞄準，沒有先往外伸一點再回拉。這時往前找會一直找到舉手的途中，改用手肘角度停最久的地方（前後差 2.5° 以內）
+    if (!peak) {
+      const stay = i => { let a = i, b = i; while (a > 0 && Math.abs(fr[a - 1].a - fr[i].a) < 2.5) a--; while (b < tb && Math.abs(fr[b + 1].a - fr[i].a) < 2.5) b++; return fr[b].t - fr[a].t; };
+      let most = 0, aim = top; for (let i = tb - 1; i >= top; i--) if (fr[i].a > fr[tb].a + 3 && stay(i) > most) { most = stay(i); aim = i; }
+      if (fr[top].a > fr[aim].a + 12) top = aim; // 差不多時照原本的，差很多才是抓到舉手的途中
+    }
     let set = top;
     for (let i = top; i < tb; i++) if (fr[i].a > fr[top].a - 0.25 * (fr[top].a - fr[tb].a)) set = i; else break;
     // 畫軌跡用的位置（w 手腕、e 手肘、s 肩膀）：依揮鏢快慢再平滑一次，去掉偵測的小抖動
@@ -166,13 +172,22 @@ const Darts = (() => {
     // 肩膀在手臂快伸直時會誤跳好幾公分：先取前後一小段的中位數，再平滑
     const calm = fr.map(f => { const g = fr.filter(q => Math.abs(q.t - f.t) <= 0.3 * swing).map(q => q.s[SH]); return { x: median(g.map(p => p.x)), y: median(g.map(p => p.y)) }; });
     put('s', 0.15 * swing, (_, i) => calm[i]); fr.forEach(f => { f.w = f.tr.w; });
+    // 丟完、手放下來那一段每 0.125 秒才取一格，和前後平均會讓標記慢半拍，所以直接用那一格自己的位置
+    for (let i = rel + 1; i < n; i++) if (!good.dense[i]) { fr[i].s = fixed[i].p.map((q, k) => ({ ...q, v: sure[k] })); fr[i].a = armAngle(fr[i].s, side); }
     steady(fr, side, { set, tb, rel }, good);
     return { side, frames: fr, idx: { set, tb, rel }, fore: median(fr.slice(tb, rel + 1).map(q => dist(q.s[EL], q.s[W]))) }; // fore＝前臂長（像素）
   }
-  // 看不看得清楚：每一鏢用同一個值，兩條腿同進同出。不然腿剛好在畫面邊緣時，會一鏢有、一鏢沒有，或只剩一條腿
+  // 決定哪些部位要畫（v：1 畫、0 不畫）。被身體擋住或沒入鏡的部位，偵測還是會猜一個位置，畫出來會很奇怪，所以不畫。
+  // 門檻 0.65：量過的影片，看得到的手 0.79 以上、腿 0.8 以上；被身體擋住的手 0.22 以下，剛好在畫面邊緣的腿約 0.5。
+  // 三鏢用同一個判斷、兩條腿同進同出，才不會一鏢有、一鏢沒有，或只剩一條腿
+  const SEEN = 0.65;
   function settle(ths) {
-    const twin = { 25: 26, 26: 25, 27: 28, 28: 27 }, mean = k => ths.reduce((s, th) => s + th.frames[0].s[k].v, 0) / ths.length, v = ths[0].frames[0].s.map((_, k) => (mean(k) + mean(twin[k] ?? k)) / 2);
-    ths.forEach(th => th.frames.forEach(f => [f.s, f.m, f.r].forEach(a => a.forEach((q, k) => { q.v = v[k]; }))));
+    const [, E2, W2] = ARM[ths[0].side === 'R' ? 'L' : 'R'], twin = { 25: 26, 26: 25, 27: 28, 28: 27 }, mean = k => ths.reduce((s, th) => s + th.frames[0].s[k].v, 0) / ths.length, show = ths[0].frames[0].s.map((_, k) => (mean(k) + mean(twin[k] ?? k)) / 2 > SEEN);
+    // 保險：看不到另一隻手時，偵測常照著投擲手複製一隻。手腕在回拉和放鏢時都貼著投擲手的手腕，就是複製的
+    if (ths.every(th => [th.idx.tb, th.idx.rel].every(i => dist(th.frames[i].m[W2], th.frames[i].m[ARM[th.side][2]]) < 1.2 * th.fore))) show[E2] = false;
+    [[E2, W2], [23, 25], [24, 26], [25, 27], [26, 28]].forEach(([a, b]) => { if (!show[a]) show[b] = false; }); // 前一段沒畫，後一段也不畫，才不會有浮在半空的手腕或腳踝
+    ARM[ths[0].side].forEach(k => { show[k] = true; }); // 投擲手是分析的主角，一定要畫（近拍時手肘的可信度可能只有 0.6）
+    ths.forEach(th => th.frames.forEach(f => [f.s, f.m, f.r].forEach(a => a.forEach((q, k) => { q.v = show[k] ? 1 : 0; }))));
   }
   function measure(th) {
     const [S, E, W] = ARM[th.side], f = th.frames, { set, tb, rel } = th.idx;
@@ -221,5 +236,5 @@ const Darts = (() => {
     if (info.fps < 45 && !info.slow) q.push(['這支影片約 {0} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。', Math.round(info.fps)]);
     return q;
   }
-  return { ARM, DRAWN, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, makeThrow, settle, measure, comments, quality };
+  return { ARM, DRAWN, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, makeThrow, SEEN, settle, measure, comments, quality };
 })();

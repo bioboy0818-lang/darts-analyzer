@@ -100,6 +100,7 @@ const Flight = (() => {
       const dir = t => Math.atan2(-(fy[1] + 2 * fy[2] * t), -(fx[1] + 2 * fx[2] * t)) / RAD, sm = a.map((o, i) => median(a.slice(Math.max(0, i - 2), i + 3).map(q => q.g)));
       const pts = a.map((o, i) => ({ t: o.t, dt: ts[i], x: o.x, y: o.y, g: sm[i], path: dir(ts[i]), rel: sm[i] - dir(ts[i]) }));
       if (a[0].x - a[a.length - 1].x < 0.35 * S || err > 0.02 * S) return { ok: false, why: 'few' };
+      if (pts.some(p => Math.abs(p.rel) > 90)) return { ok: false, why: 'few' }; // 鏢不會倒著飛：夾角超過 90° 是追蹤壞掉（例如飛到一半影片才變成慢動作），不要給錯的數字
       return { ok: true, pts, fx, fy, err, launch: dir(0), n: pts.length };
     }
     return { background, add, follow, solve, size: () => times.length, cands };

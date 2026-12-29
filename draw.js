@@ -34,10 +34,10 @@ const Draw = (() => {
       c.save(); c.globalAlpha = .5; const neck = mid(11, 12), hip = mid(23, 24), ear = mid(7, 8), R = 46 * u;
       [[rest[0], rest[1]], [rest[1], rest[2]], [23, 25], [25, 27], [24, 26], [26, 28]].forEach(([a, b]) => { if (ok(a, b)) rod(P(a), P(b), 20 * u, MINT); });
       if (ok(23, 24)) { line(c, [neck, hip], MINT, 12 * u, [9 * u, 7 * u]); rod(P(23), P(24), 18 * u, MINT); [23, 24].forEach(i => joint(P(i), 11 * u, MINT)); }
-      rod(P(11), P(12), 18 * u, MINT); line(c, [neck, ear], MINT, 10 * u, [7 * u, 5 * u]);
+      const far = ok(rest[1]); if (far) rod(P(11), P(12), 18 * u, MINT); else rod(neck, P(arm[0]), 18 * u, MINT); line(c, [neck, ear], MINT, 10 * u, [7 * u, 5 * u]);
       dot(c, ear, R, '#000'); c.beginPath(); c.arc(ear.x, ear.y, R, 0, 7); c.strokeStyle = MINT; c.lineWidth = 6 * u; c.stroke();
       const nose = P(0), a = Math.atan2(nose.y - ear.y, nose.x - ear.x); line(c, [{ x: ear.x + R * .35 * Math.cos(a), y: ear.y + R * .35 * Math.sin(a) }, { x: ear.x + R * 1.12 * Math.cos(a), y: ear.y + R * 1.12 * Math.sin(a) }], MINT, 5 * u);
-      [rest[0], rest[1], rest[2], 25, 26, 27, 28].forEach(i => { if (ok(i)) joint(P(i), 11 * u, MINT); }); c.restore();
+      [...rest, 25, 26, 27, 28].forEach(i => { if (ok(i) && (far || i !== rest[0])) joint(P(i), 11 * u, MINT); }); c.restore(); // 另一隻手沒畫時，那一側的肩膀也不畫，不然會突出一小截
     }
     const [S, E, W] = arm; rod(P(S), P(E), 26 * u, hot); rod(P(E), P(W), 22 * u, hot); [[S, 16], [E, 16], [W, 13]].forEach(([i, r]) => joint(P(i), r * u, only ? hot : INK));
   }
@@ -55,8 +55,8 @@ const Draw = (() => {
     c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, img ? 14 : 0); c.clip(); c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h);
     const u = img ? Math.max(box.h / 800, box.w / 1100) : th.fore * k / 125, p = (img ? f.s : f.r).map(m), b = f.m.map(m), tr = img ? 'tr' : 'rt';
     if (img) {
-      c.drawImage(img, box.x, box.y, box.w, box.h); const other = Darts.ARM[th.side === 'R' ? 'L' : 'R']; c.globalAlpha = .55; line(c, other.map(q => b[q]), MINT, 3 * u);
-      line(c, [b[11], b[12], b[24], b[23], b[11]], MINT, 3 * u); [[24, 26, 28], [23, 25, 27]].forEach(l => line(c, l.map(q => b[q]), MINT, 3 * u)); c.globalAlpha = 1;
+      c.drawImage(img, box.x, box.y, box.w, box.h); const other = Darts.ARM[th.side === 'R' ? 'L' : 'R']; c.globalAlpha = .55; c.strokeStyle = MINT; c.lineWidth = 3 * u; c.lineCap = 'round'; c.beginPath(); // 一次畫完，半透明的線交接處才不會變亮
+      [[11, 12], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [other[0], other[1]], [other[1], other[2]]].forEach(([g, h]) => { if (b[g].v > .5 && b[h].v > .5) { c.moveTo(b[g].x, b[g].y); c.lineTo(b[h].x, b[h].y); } }); c.stroke(); c.globalAlpha = 1; // 照不到的部位（v 是 0）不畫
     } else mech(c, f.r, m, th.side, u);
     const w = (img ? 7 : 6) * u;
     past.forEach(q => { c.globalAlpha = .45; show.forEach(a => trace(c, q.paths[a].map(m), a, q.color, w * .7)); c.globalAlpha = 1; });
