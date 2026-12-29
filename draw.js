@@ -49,17 +49,18 @@ const Draw = (() => {
     c.font = `700 ${46 * u}px ${font()}`; c.textAlign = 'center'; c.lineJoin = 'round'; c.lineWidth = 8 * u; c.strokeStyle = DARK; c.strokeText(s, lx, ly); c.fillStyle = GOLD; c.fillText(s, lx, ly);
   }
   // 出手的一格。img 沒有給就是黑底骨架；crop 是影片中的範圍，box 是畫在 canvas 上的位置；past 是前面幾鏢的軌跡
+  // 黑底用固定骨長的骨架（r、rt）；有真人畫面時，投擲手貼著真人（s、tr），身體用平滑過的位置（m）
   function frame(c, img, th, i, crop, box, color, parts = ['w'], past = []) {
     const k = box.w / crop.w, m = p => ({ x: box.x + (p.x - crop.x) * k, y: box.y + (p.y - crop.y) * k, v: p.v }), f = th.frames[i], arm = Darts.ARM[th.side], [S, E, W] = arm, { set, rel } = th.idx, show = arms(parts);
     c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, img ? 14 : 0); c.clip(); c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h);
-    const u = img ? Math.max(box.h / 800, box.w / 1100) : th.fore * k / 125, p = f.s.map(m);
+    const u = img ? Math.max(box.h / 800, box.w / 1100) : th.fore * k / 125, p = (img ? f.s : f.r).map(m), b = f.m.map(m), tr = img ? 'tr' : 'rt';
     if (img) {
-      c.drawImage(img, box.x, box.y, box.w, box.h); const other = Darts.ARM[th.side === 'R' ? 'L' : 'R']; c.globalAlpha = .55; line(c, other.map(q => p[q]), MINT, 3 * u);
-      line(c, [p[11], p[12], p[24], p[23], p[11]], MINT, 3 * u); [[24, 26, 28], [23, 25, 27]].forEach(l => line(c, l.map(q => p[q]), MINT, 3 * u)); c.globalAlpha = 1;
-    } else mech(c, f.s, m, th.side, u);
+      c.drawImage(img, box.x, box.y, box.w, box.h); const other = Darts.ARM[th.side === 'R' ? 'L' : 'R']; c.globalAlpha = .55; line(c, other.map(q => b[q]), MINT, 3 * u);
+      line(c, [b[11], b[12], b[24], b[23], b[11]], MINT, 3 * u); [[24, 26, 28], [23, 25, 27]].forEach(l => line(c, l.map(q => b[q]), MINT, 3 * u)); c.globalAlpha = 1;
+    } else mech(c, f.r, m, th.side, u);
     const w = (img ? 7 : 6) * u;
     past.forEach(q => { c.globalAlpha = .45; show.forEach(a => trace(c, q.paths[a].map(m), a, q.color, w * .7)); c.globalAlpha = 1; });
-    if (i >= set) show.forEach(a => { trace(c, th.frames.slice(set, Math.min(i, rel) + 1).map(q => m(q.tr[a])), a, color, w); if (i >= rel) dot(c, m(th.frames[rel].tr[a]), (a === 'w' ? 9 : 7) * u, color, '#fff'); });
+    if (i >= set) show.forEach(a => { trace(c, th.frames.slice(set, Math.min(i, rel) + 1).map(q => m(q[tr][a])), a, color, w); if (i >= rel) dot(c, m(th.frames[rel][tr][a]), (a === 'w' ? 9 : 7) * u, color, '#fff'); });
     if (parts.includes('d') && th.fly?.ok && i > rel) line(c, th.fly.curve.filter(q => q.t <= f.t).map(m), color, 4 * u);
     if (img) { line(c, [p[S], p[E], p[W]], '#fff', 8 * u); line(c, [p[S], p[E], p[W]], MINT, 3 * u); [S, E, W].forEach(q => dot(c, p[q], 9 * u, DARK, '#fff')); }
     elbow(c, p, arm, f.a, u, box); c.restore();
@@ -74,7 +75,7 @@ const Draw = (() => {
   function flight(c, img, throws, k, j, reg, box) {
     const q = box.w / reg.w, m = p => ({ x: box.x + (p.x - reg.x) * q, y: box.y + (p.y - reg.y) * q, v: p.v }), u = box.w / 720, th = throws[k], fl = th.fly, p = fl.pts[j];
     c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, img ? 14 : 0); c.clip(); c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h);
-    if (img) c.drawImage(img, box.x, box.y, box.w, box.h); else mech(c, at(th, p.t).s, m, th.side, th.fore * q / 125);
+    if (img) c.drawImage(img, box.x, box.y, box.w, box.h); else mech(c, at(th, p.t).r, m, th.side, th.fore * q / 125);
     throws.forEach((t, i) => { if (i < k && t.fly?.ok) { c.globalAlpha = .55; line(c, t.fly.curve.map(m), COL[i], 3 * u); c.globalAlpha = 1; } });
     const now = fl.curve.filter(e => e.t <= p.t).map(m); line(c, now, '#000', 7 * u); line(c, now, COL[k], 4 * u); dart(c, m(p), p.g, fl.dir, Math.max(54 * u, .17 * fl.S * q), COL[k]); c.restore();
   }

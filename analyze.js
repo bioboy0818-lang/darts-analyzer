@@ -79,9 +79,58 @@ const Darts = (() => {
       return ids.map(k => ({ x: w.reduce((s, q) => s + q[0][k].x * q[1], 0) / W, y: w.reduce((s, q) => s + q[0][k].y * q[1], 0) / W, v: f.p[k].v }));
     });
   }
+  // ── 抓錯的格子 ──
+  const ease = (x, a, b) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); }; // 從 a 到 b，平順地由 0 變 1
+  // 第 i 格的第 k 個關節應該在哪裡：前後約 h 秒的格子依可信度 w 加權，配一條直線。own＝false 時不看自己這一格
+  function blend(fr, k, w, i, h, own = true) {
+    let a = 0, b = 0, c = 0, x = 0, y = 0, u = 0, v = 0;
+    fr.forEach((f, j) => { const e = (f.t - fr[i].t) / h; if ((j === i && !own) || Math.abs(e) > 3.2) return; const g = w[j] * Math.exp(-e * e / 2), p = f.p[k]; a += g; b += g * e; c += g * e * e; x += g * p.x; y += g * p.y; u += g * e * p.x; v += g * e * p.y; });
+    c += 0.02 * a; const D = a * c - b * b; return D > 0 ? { x: (x * c - u * b) / D, y: (y * c - v * b) / D } : fr[i].p[k];
+  }
+  // 附近可信的格子不夠時，把範圍放寬到夠用為止
+  function reach(fr, w, i, h, need, own = true) {
+    for (let n = 0; n < 14; n++, h *= 1.2) { let s = 0; fr.forEach((f, j) => { if (j !== i || own) s += w[j] * Math.exp(-(((f.t - fr[i].t) / h) ** 2) / 2); }); if (s > need) break; } return h;
+  }
+  // 偵測有時會整副骨架抓錯，而且常常連續好幾格：手肘突然看不清楚、手臂突然變長變短、肩膀跳開。每一格給一個可信度（0～1）。
+  // 手腕揮鏢時本來就快，用「跳開」判斷會誤殺 30 fps 的好格子，所以只看肩膀和手肘；取樣稀疏的前後段只看肩膀
+  function trust(fr, side) {
+    const [S, E, W] = ARM[side], n = fr.length, T = body(fr.map(f => f.p)).T, clear = [E, W].map(k => median(fr.map(f => f.p[k].v)));
+    const gap = fr.map((f, i) => Math.min(i ? f.t - fr[i - 1].t : 9, i < n - 1 ? fr[i + 1].t - f.t : 9)), d0 = median(gap), dense = gap.map(g => g < 2.5 * d0);
+    const bones = [[S, E], [E, W]], L = bones.map(([a, b]) => median(fr.filter((_, i) => dense[i]).map(f => dist(f.p[a], f.p[b]))));
+    const first = fr.map((f, i) => [E, W].reduce((q, k, j) => q * (clear[j] > 0.3 ? 0.15 + 0.85 * ease(f.p[k].v / clear[j], 0.35, 0.8) : 1), 1) * bones.reduce((q, [a, b], j) => q * (1 - (dense[i] ? 0.95 : 0.6) * ease(Math.abs(dist(f.p[a], f.p[b]) / L[j] - 1), 0.2, 0.4)), 1));
+    let w = first; for (let r = 0; r < 4; r++) w = first.map((q, i) => {
+      const h = reach(fr, w, i, 1.5 * d0, 2.2, false), off = k => dist(blend(fr, k, w, i, h, false), fr[i].p[k]) / T; return q * (1 - ease(off(S), 0.07, 0.16)) * (dense[i] ? 1 - ease(off(E), 0.1, 0.22) : 1);
+    });
+    return { w, dense, d0 };
+  }
+  // ── 固定骨長的骨架（黑底影片用）──
+  // 每個關節是各自偵測的，直接連起來，線段會忽長忽短。這裡先平滑每個關節（m），再從投擲手的肩膀開始，照每段骨頭的方向接出去（r）。
+  // 長度用整鏢的中位數，所以骨頭只會轉動、不會伸縮。方向照原本的，手肘角度和顯示的數字差在 3° 內
+  const DRAWN = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+  function steady(fr, side, idx, { w: raw, dense }) {
+    const w = raw.map(x => Math.min(1, x / 0.2)); // 只有真的抓錯的格子才降權；看不清楚但位置正確的照用，揮鏢那幾格才不會被抹平
+    const [S, E, W] = ARM[side], [S2, E2, W2] = ARM[side === 'R' ? 'L' : 'R'], swing = Math.max(0.05, fr[idx.rel].t - fr[idx.tb].t), t0 = fr[idx.tb].t - 0.5 * swing, t1 = fr[idx.rel].t + 0.8 * swing;
+    fr.forEach((f, i) => { // 揮鏢那一段手很快，平滑要輕；瞄準和收手時重一點，身體最重
+      const calm = ease(Math.max(t0 - f.t, f.t - t1) / swing, 0, 1.2), arm = reach(fr, w, i, swing * (0.13 + 0.37 * calm), 1.9), sh = reach(fr, w, i, swing * (0.3 + 0.3 * calm), 2.6), rest = reach(fr, w, i, swing * 0.6, 2.6);
+      f.m = f.s.map(q => ({ ...q })); DRAWN.forEach(k => Object.assign(f.m[k], blend(fr, k, w, i, k === E || k === W ? arm : k === S ? sh : rest)));
+    });
+    const mid = (p, a, b) => ({ x: (p[a].x + p[b].x) / 2, y: (p[a].y + p[b].y) / 2 }), neck = p => mid(p, 11, 12), hip = p => mid(p, 23, 24), ear = p => mid(p, 7, 8);
+    const good = fr.filter((_, i) => dense[i] && w[i] > 0.5), all = good.length > 5 ? good : fr, near = all.filter(f => f.t >= fr[idx.set].t && f.t <= fr[idx.rel].t), len = (a, b, l = all) => median(l.map(f => dist(a(f.m), b(f.m)))), J = k => p => p[k], arm = near.length > 3 ? near : all;
+    const L = { ua: len(J(S), J(E), arm), fa: len(J(E), J(W), arm), sh: len(J(S), J(S2)), ua2: len(J(S2), J(E2)), fa2: len(J(E2), J(W2)), sp: len(neck, hip), hp: len(J(23), J(24)), nk: len(neck, ear), 23: len(J(23), J(25)), 24: len(J(24), J(26)), 25: len(J(25), J(27)), 26: len(J(26), J(28)) };
+    const go = (o, a, b, l) => { const d = dist(a, b) || 1; return { x: o.x + (b.x - a.x) / d * l, y: o.y + (b.y - a.y) / d * l }; };
+    fr.forEach(({ m }, i) => {
+      const r = fr[i].r = m.map(q => ({ ...q })), put = (k, q) => Object.assign(r[k], q), next = (a, b, l) => put(b, go(r[a], m[a], m[b], l));
+      next(S, S2, L.sh); next(S, E, L.ua); next(E, W, L.fa); next(S2, E2, L.ua2); next(E2, W2, L.fa2);
+      const h = go(neck(r), neck(m), hip(m), L.sp), q = go({ x: 0, y: 0 }, m[23], m[24], L.hp / 2), e = go(neck(r), neck(m), ear(m), L.nk), e0 = ear(m);
+      put(23, { x: h.x - q.x, y: h.y - q.y }); put(24, { x: h.x + q.x, y: h.y + q.y }); [23, 24, 25, 26].forEach(k => next(k, k + 2, L[k])); [0, 7, 8].forEach(k => put(k, { x: e.x + m[k].x - e0.x, y: e.y + m[k].y - e0.y }));
+      fr[i].rt = { w: r[W], e: r[E], s: r[S] };
+    });
+  }
   function makeThrow(frames, side) {
     const fr = frames.filter(f => f.p); if (fr.length < 8) return null;
-    const sm = smooth(fr), sure = sm[0].map((_, k) => median(fr.map(f => f.p[k].v))); // 每個關節看不看得清楚，整鏢用同一個值，骨架才不會忽隱忽現
+    // 抓錯的格子先用前後可信的格子補回來，再算角度
+    const sure = fr[0].p.map((_, k) => median(fr.map(f => f.p[k].v))), good = trust(fr, side); // sure：每個關節看不看得清楚，整鏢用同一個值，骨架才不會忽隱忽現
+    const sm = smooth(fr.map((f, i) => { if (good.w[i] >= 0.1) return f; const h = reach(fr, good.w, i, 1.2 * good.d0, 1.5, false); return { p: f.p.map((q, k) => ({ ...blend(fr, k, good.w, i, h, false), v: q.v })) }; }));
     fr.forEach((f, i) => { f.s = sm[i]; f.s.forEach((q, k) => { q.v = sure[k]; }); f.a = armAngle(f.s, side); });
     const n = fr.length;
     let rel = 1, best = -1;
@@ -117,7 +166,13 @@ const Darts = (() => {
     // 肩膀在手臂快伸直時會誤跳好幾公分：先取前後一小段的中位數，再平滑
     const calm = fr.map(f => { const g = fr.filter(q => Math.abs(q.t - f.t) <= 0.3 * swing).map(q => q.s[SH]); return { x: median(g.map(p => p.x)), y: median(g.map(p => p.y)) }; });
     put('s', 0.15 * swing, (_, i) => calm[i]); fr.forEach(f => { f.w = f.tr.w; });
+    steady(fr, side, { set, tb, rel }, good);
     return { side, frames: fr, idx: { set, tb, rel }, fore: median(fr.slice(tb, rel + 1).map(q => dist(q.s[EL], q.s[W]))) }; // fore＝前臂長（像素）
+  }
+  // 看不看得清楚：每一鏢用同一個值，兩條腿同進同出。不然腿剛好在畫面邊緣時，會一鏢有、一鏢沒有，或只剩一條腿
+  function settle(ths) {
+    const twin = { 25: 26, 26: 25, 27: 28, 28: 27 }, mean = k => ths.reduce((s, th) => s + th.frames[0].s[k].v, 0) / ths.length, v = ths[0].frames[0].s.map((_, k) => (mean(k) + mean(twin[k] ?? k)) / 2);
+    ths.forEach(th => th.frames.forEach(f => [f.s, f.m, f.r].forEach(a => a.forEach((q, k) => { q.v = v[k]; }))));
   }
   function measure(th) {
     const [S, E, W] = ARM[th.side], f = th.frames, { set, tb, rel } = th.idx;
@@ -131,7 +186,7 @@ const Darts = (() => {
       sway: (median(late) - at(set)[S].x) * dir * cm,
       dpf: Math.abs(f[Math.min(f.length - 1, rel + 1)].a - f[rel - 1].a) / 2,
       swing: f[rel].t - f[tb].t,
-      paths: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.tr[k])]))
+      paths: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.tr[k])])), bones: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.rt[k])])) // bones 是黑底骨架用的軌跡
     };
   }
   const range = a => Math.max(...a) - Math.min(...a), r0 = x => Math.round(x);
@@ -166,5 +221,5 @@ const Darts = (() => {
     if (info.fps < 45 && !info.slow) q.push(['這支影片約 {0} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。', Math.round(info.fps)]);
     return q;
   }
-  return { ARM, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, makeThrow, measure, comments, quality };
+  return { ARM, DRAWN, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, makeThrow, settle, measure, comments, quality };
 })();

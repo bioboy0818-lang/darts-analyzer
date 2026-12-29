@@ -144,7 +144,7 @@ async function run(file) {
       }
       const th = Darts.makeThrow(fr, evs[k].side); if (th) throws.push(th);
     }
-    if (!throws.length) throw new Bad('有找到出手動作，但骨架抓不準。請拍到從頭到腰，整隻手臂也要在畫面裡。');
+    if (!throws.length) throw new Bad('有找到出手動作，但骨架抓不準。請拍到從頭到腰，整隻手臂也要在畫面裡。'); Darts.settle(throws);
     const now = performance.now(), swing = Darts.median(throws.map(t => Darts.measure(t).swing));
     S = { file, throws, crop, clock: { fps, pts: ff?.pts, dur }, q: Darts.quality(samples, { fps, slow: swing > .45 }), samples, evs, flown: false, info: { fps, exact: !!ff?.pts, step, swing, coarse: samples.length, fine: total, dup, bad, roi: fineRoi, paintMs, sec: { load: (tLoad - T0) / 1000, coarse: (tCoarse - tLoad) / 1000, fine: (now - tCoarse) / 1000 } } };
     if (found.length > 3) S.q.push(['找到 {0} 鏢，只分析前三鏢。', found.length]);
@@ -273,10 +273,10 @@ function setIdx(i) {
 
 // ── 影片輸出 ──
 const fitBox = (r, a) => { const k = Math.min(a.w / r.w, a.h / r.h), w = r.w * k, h = r.h * k; return { x: a.x + (a.w - w) / 2, y: a.y + (a.h - h) / 2, w, h }; };
-// 黑底骨架沒有真人畫面，範圍改成看得到的整個人
+// 黑底骨架沒有真人畫面，範圍改成看得到的整個人。下面多留一點，手肘在最低處時角度數字才放得下
 function bodyArea(st) {
-  const p = st.throws.flatMap(t => t.frames.filter((_, i) => i % 4 === 0 || i === t.idx.rel).flatMap(f => [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].map(i => f.s[i]).filter(q => (q.v ?? 1) > .5))), xs = p.map(q => q.x), ys = p.map(q => q.y), f = st.throws[0].fore;
-  const x0 = Math.min(...xs) - f * .5, x1 = Math.max(...xs) + f * .5, y0 = Math.min(...ys) - f * .8, y1 = Math.max(...ys) + f * .4; return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  const p = st.throws.flatMap(t => t.frames.filter((_, i) => i % 4 === 0 || i === t.idx.rel).flatMap(f => Darts.DRAWN.map(i => f.r[i]).filter(q => (q.v ?? 1) > .5))), xs = p.map(q => q.x), ys = p.map(q => q.y), f = st.throws[0].fore;
+  const x0 = Math.min(...xs) - f * .5, x1 = Math.max(...xs) + f * .5, y0 = Math.min(...ys) - f * .8, y1 = Math.max(...ys) + f * .8; return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 async function makeVideo() {
   if (busy) return; busy = true; $('mk').disabled = true; $('out').hidden = false; $('vout').hidden = true; $('mkbar').hidden = false; $('mkbar').value = 0; put('mkmsg', '製作中，請讓這個畫面保持開著。'); $('mk').classList.remove('main'); $('out').scrollIntoView({ behavior: glide(), block: 'nearest' });
@@ -296,7 +296,7 @@ async function makeVideo() {
     const dots = k => { ms.forEach((_, i) => { c.globalAlpha = i === k ? 1 : .35; Draw.dot(c, { x: 360 + (i - (ms.length - 1) / 2) * 44, y: 1170 }, 11, Draw.COL[i]); }); c.globalAlpha = 1; };
     const armPaint = async q => {
       const th = ts[q.k], img = dark ? null : await bmp(th.frames[q.i]); top(`${Draw.nth(q.k)}　${Draw.phase(th, q.i)}`);
-      Draw.frame(c, img, th, q.i, area, box, Draw.COL[q.k], on, ms.slice(0, q.k).map((m, i) => ({ paths: m.paths, color: Draw.COL[i] })));
+      Draw.frame(c, img, th, q.i, area, box, Draw.COL[q.k], on, ms.slice(0, q.k).map((m, i) => ({ paths: dark ? m.bones : m.paths, color: Draw.COL[i] })));
       if (!dark) { ['set', 'tb', 'rel'].forEach((n, j) => { const hit = q.i >= th.idx[n], x = 140 + j * 220; Draw.text(c, T(PH[n]), x, 1040, 28, hit ? Draw.GOLD : Draw.OFF, 'center', 600, 200); Draw.text(c, hit ? Math.round(ms[q.k].ang[n]) + '°' : '–', x, 1112, 62, hit ? Draw.INK : Draw.OFF, 'center', 700); }); foot('側面 2D 估算・慢動作'); }
       dots(q.k);
     };
@@ -310,7 +310,7 @@ async function makeVideo() {
     if (dark && ts.length > 1) ends.push([5.5, e => {
       top(T(M + '疊在一起比')); const k = box.w / area.w, m = p => ({ x: box.x + (p.x - area.x) * k, y: box.y + (p.y - area.y) * k }), u = Math.min(1, e / 4.3);
       ts.map((th, i) => [th, i, Draw.at(th, th.frames[th.idx.rel].t + (-1.8 + 2.2 * u) * ms[i].swing)]).forEach(([th, i, f]) => {
-        const z = th.fore * k / 125, n = th.frames.indexOf(f); if (i === 0) Draw.mech(c, f.s, m, th.side, z, Draw.COL[0]); Draw.arms(on).forEach(a => { c.globalAlpha = .75; Draw.trace(c, th.frames.slice(th.idx.set, Math.min(n, th.idx.rel) + 1).map(q => m(q.tr[a])), a, Draw.COL[i], 5 * z); c.globalAlpha = 1; }); if (i) Draw.mech(c, f.s, m, th.side, z, Draw.COL[i], true);
+        const z = th.fore * k / 125, n = th.frames.indexOf(f); if (i === 0) Draw.mech(c, f.r, m, th.side, z, Draw.COL[0]); Draw.arms(on).forEach(a => { c.globalAlpha = .75; Draw.trace(c, th.frames.slice(th.idx.set, Math.min(n, th.idx.rel) + 1).map(q => m(q.rt[a])), a, Draw.COL[i], 5 * z); c.globalAlpha = 1; }); if (i) Draw.mech(c, f.r, m, th.side, z, Draw.COL[i], true);
       }); ts.forEach((_, i) => { const x = 360 + (i - (ts.length - 1) / 2) * 190; Draw.dot(c, { x: x - 52, y: 1192 }, 10, Draw.COL[i]); Draw.text(c, Draw.nth(i), x - 34, 1202, 28, Draw.INK, 'left', 600, 120); });
     }]);
     else ends.push([4.5, e => { top(Draw.arms(on).length ? Draw.title(ms.length) : T('手肘角度（估算）')); Draw.paths(c, ms, { x: 28, y: 200, w: 664, h: 640 }, Math.min(1, e / 1.5), on); Draw.table(c, ms, 28, 940, 664); foot('側面 2D 估算'); }]);
