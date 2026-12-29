@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>飛鏢出手動作分析（測試版）</title>
-<meta name="description" content="選一段側面錄影，在自己的手機上分析飛鏢出手：手肘角度、手腕軌跡、身體重心、飛鏢飛行、三鏢比較。影片不會上傳。">
+<meta name="description" content="選一段側面錄影，在自己的手機上分析飛鏢出手：手肘角度、手腕軌跡、身體重心、飛鏢飛行、三鏢比較，也能和標準動作比。影片不會上傳。">
 <meta property="og:title" content="飛鏢出手動作分析（測試版）">
 <meta property="og:description" content="選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。影片不會上傳。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -29,7 +29,9 @@ button:disabled{opacity:.45;cursor:default}
 :focus-visible,.pick:focus-within{outline:3px solid var(--ink);outline-offset:3px}
 /* 薄荷綠＝主按鈕和進度；金色＝提醒和重點。一個步驟只有一個主按鈕 */
 .main,a.btn.main{background:var(--mint);border-color:var(--mint);color:#0c1f18}
-.pick{display:grid;place-items:center;width:100%;min-height:64px;font-size:20px;position:relative}
+.pick{display:grid;place-items:center;align-content:center;width:100%;min-height:64px;padding:6px 8px;font-size:20px;line-height:1.25;position:relative;text-align:center}.pick b{font-weight:600}.pick span{font-size:16px;font-weight:500;line-height:1.3}.row .pick{width:auto}.pick.off{opacity:.45}.pick.off input{cursor:default}
+.two .pick{padding:6px 4px}.two b{font-size:clamp(17px,5vw,20px)}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+h3{font-size:19px;line-height:1.3;margin:26px 0 8px}.no{display:inline-grid;place-items:center;width:28px;height:28px;margin-right:8px;border-radius:99px;background:var(--gold);color:#1d1504;font-size:17px}
 .pick input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
 .how{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:4px 24px;padding:0;margin:8px 0;list-style:none}
 .how li{padding:10px 0;border-top:1px solid var(--line)}.how b{display:block}
@@ -75,7 +77,7 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <body><main>
 <div class="top"><span class="brand">MILU DARTS LAB</span><span id="users" hidden></span></div>
 <div class="ext"><b>請用 Safari 或 Chrome 開啟</b><span id="inapp" hidden>你現在是在 App 內建的瀏覽器裡，可能無法分析或下載。請從選單改用瀏覽器開啟。</span></div>
-<h1>飛鏢出手動作分析<span class="ver"> V 0.05</span></h1>
+<h1>飛鏢出手動作分析<span class="ver"> V 0.06</span></h1>
 <p class="dim">選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。測試版，結果請當參考。</p>
 <noscript><p class="warn">這個網頁需要開啟 JavaScript 才能分析。</p></noscript>
 
@@ -102,14 +104,31 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <li><b>一次最多三鏢</b>影片 2 分鐘以內。</li>
 <li><b>光線充足、只有一個人</b>背後有人走動容易認錯。</li>
 <li><b>想看身體重心，要拍到腳</b>手機也要放正，不要歪。</li>
+<li><b>要比較兩支影片</b>兩支都從正側面拍，用慢動作最準。</li>
 </ul></details>
-<label class="pick main">選擇錄影<input id="file" type="file" accept="video/*"></label>
+<div class="two"><label class="pick main"><b>選擇錄影</b><span>單一影片分析</span><input id="file" type="file" accept="video/*"></label>
+<button class="pick" id="pairOpen"><b>兩支影片比較</b><span>和標準動作比</span></button></div>
 <div style="margin-top:8px"><label class="opt"><input id="dart" type="checkbox"> 一起分析飛鏢飛行：手機要固定，鏢靶也要入鏡，會多花一點時間</label>
 <label class="opt"><input id="fast" type="checkbox"> 快速模式：手機太慢時再開，角度會粗一點</label></div>
 <p class="dim" style="margin-top:12px">影片只在你的手機或電腦上分析，不會上傳。第一次使用要從 jsDelivr 和 Google 下載約 45 MB 的分析工具，建議用 Wi‑Fi。手機分析約需 1 分鐘。第一次分析成功時，使用人數會加 1，不會送出影片或分析結果。</p>
 </section>
 
+<section id="pair" hidden>
+<h2>比較兩支影片</h2>
+<p class="dim">先選標準動作，再選自己的三鏢。兩支都要從正側面拍，手機放正，用慢動作最準。人在畫面的位置、遠近、從哪一側拍都不用一樣，系統會自己對齊。</p>
+<h3><span class="no">1</span>標準動作</h3>
+<div id="stdHas" hidden><canvas id="stdC" role="img" aria-label="標準動作的手臂：架鏢、回拉、放鏢，數字是手肘角度" width="720" height="262"></canvas><p class="dim" id="stdT" style="margin:8px 0 0"></p></div>
+<p class="dim" id="stdHow">可以選自己打中目標的那一鏢，或想模仿的選手。網頁讀不到 YouTube 連結，要有影片檔。</p>
+<div class="row"><label class="pick" id="stdPick"><b id="stdB">選標準影片</b><input id="stdFile" type="file" accept="video/*"></label><button id="stdDel" hidden>刪掉標準動作</button></div>
+<h3><span class="no">2</span>自己的三鏢</h3>
+<label class="pick" id="myPick"><b>選自己的影片</b><input id="myFile" type="file" accept="video/*"></label>
+<p class="dim" id="myMsg" style="margin-top:8px"></p>
+<div class="row" style="margin-top:28px"><button id="pairBack">改成只分析一支影片</button></div>
+<p class="dim">影片一樣不會上傳。這台裝置只會記住標準動作的手臂角度，不會存影片，隨時可以刪掉。</p>
+</section>
+
 <section id="work" hidden>
+<p class="dim" id="who" style="margin:20px 0 -28px" hidden></p>
 <h2 id="stage" aria-live="polite">準備中</h2>
 <progress id="bar" aria-labelledby="stage" max="1" value="0"></progress>
 <p class="dim" id="eta">請讓這個畫面保持開著。</p>
@@ -123,8 +142,8 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <div class="seen"><span id="seenT"></span><button id="hand"></button></div>
 <p class="dim" id="handMsg" aria-live="polite" hidden></p>
 <div id="quality"></div>
-<h2>確認每一鏢</h2>
-<p class="dim">自動抓的放鏢點可能差幾格。拉到鏢剛離開手指的那一格，再按確認。架鏢和回拉也可以調。</p>
+<h2 id="revT">確認每一鏢</h2>
+<p class="dim" id="revP">自動抓的放鏢點可能差幾格。拉到鏢剛離開手指的那一格，再按確認。架鏢和回拉也可以調。</p>
 <div class="ed" id="ed">
 <div class="stage"><canvas id="view" role="img" aria-label="這一格的畫面和骨架" width="720" height="800"></canvas>
 <button id="swap" aria-label="大小畫面對調" title="大小畫面對調"><canvas id="mini" width="400" height="444" aria-hidden="true"></canvas></button></div>
@@ -135,11 +154,20 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <button class="main" id="ok"></button>
 <p class="dim" id="pos" aria-live="polite"></p>
 </div></div>
-<div class="row"><button id="del">刪掉這一鏢</button></div>
+<div class="row" id="stdRow" hidden><button id="stdNo">不用這支，回上一頁</button></div>
+<div id="rest">
+<div class="row"><button id="del">刪掉這一鏢</button><button id="toStd">把這一鏢存成標準動作</button></div>
+<p class="dim" id="toStdMsg" aria-live="polite" hidden></p>
 <h2 id="result">手肘角度（估算）</h2>
 <table><thead><tr><th scope="col">第幾鏢</th><th scope="col">架鏢</th><th scope="col">回拉</th><th scope="col">放鏢</th></tr></thead><tbody id="tbl"></tbody></table>
 <ul class="notes" id="notes"></ul>
 <p class="dim"><small>用單一側面影片推算。角度可能有幾度誤差，公分數以前臂長 25 公分換算，只適合自己和自己比較。</small></p>
+<div id="vs" hidden>
+<h2>和標準動作比較</h2>
+<canvas id="vsC" role="img" aria-label="標準動作和每一鏢的手臂疊在一起，下面是手肘角度的變化，說明寫在下面" width="720" height="760"></canvas>
+<ul class="notes" id="vsNotes"></ul>
+<p class="dim"><small>只比手肘和上臂的角度，手臂長短、人的大小不影響。差 4° 以內是量測誤差，看不出差別。和標準不同不代表錯，先看三鏢是不是都一樣。</small></p>
+</div>
 <div id="bal" hidden>
 <h2>身體重心</h2>
 <canvas id="balC" role="img" aria-label="全身畫面和重心線，下面是每一鏢的重心落在兩腳的哪裡，說明寫在下面" width="720" height="1200"></canvas>
@@ -160,6 +188,7 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <label><input type="checkbox" value="s"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6H32" stroke="#f7f2e6" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 9"/></svg>肩膀</label>
 <label><input type="checkbox" value="d"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M2 6H26" stroke="#f7f2e6" stroke-width="2.5"/><path d="M23 6L32 1V11Z" fill="#f7f2e6"/></svg>飛鏢</label>
 <label><input type="checkbox" value="c"><svg viewBox="0 0 34 26" style="height:26px" aria-hidden="true"><path d="M17 10V25M8 25H26" stroke="#f7f2e6" stroke-width="2.5"/><circle cx="17" cy="9" r="7.5" fill="#14110b" stroke="#f7f2e6" stroke-width="2"/><path d="M17 9V2A7 7 0 0 1 24 9ZM17 9V16A7 7 0 0 1 10 9Z" fill="#f7f2e6"/></svg>身體重心</label>
+<label id="trkM" hidden><input type="checkbox" value="m"><svg viewBox="0 0 34 12" aria-hidden="true"><path d="M5 6H29" stroke="#f7f2e6" stroke-width="10" stroke-linecap="round" opacity=".6"/></svg>標準動作</label>
 </fieldset>
 <p class="dim" id="trkMsg" aria-live="polite" hidden></p>
 <canvas id="cmp" role="img" aria-label="軌跡和角度比較圖，數字和上面的表格相同" width="1080" height="1350"></canvas>
@@ -174,9 +203,10 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 </div>
 <div class="row" style="margin-top:28px"><button id="again2">換一支影片</button></div>
 <p class="dim"><small id="took"></small></p>
+</div>
 </section>
 <div class="lang" id="lang" role="group" aria-label="語言"></div>
 <p class="dim" style="margin-top:28px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎留言告訴我手機型號和拍攝方式。</small><br><a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint);display:inline-block;padding:10px 0">到 YouTube 頻道留言</a></p>
 </main>
-<script src="lang.js?v=3"></script><script src="analyze.js?v=9"></script><script src="flight.js?v=2"></script><script src="draw.js?v=9"></script><script src="app.js?v=14"></script>
+<script src="lang.js?v=4"></script><script src="analyze.js?v=10"></script><script src="flight.js?v=2"></script><script src="draw.js?v=10"></script><script src="app.js?v=15"></script>
 </body></html>

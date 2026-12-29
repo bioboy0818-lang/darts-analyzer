@@ -280,6 +280,38 @@ const Darts = (() => {
     if (n > 1) { const g = r0(range(cs.map(c => c.set.x)) * median(ms.map(m => m.cm))); add('每一鏢的重心位置', g < 2 ? tr('瞄準時，{0}相差約 1 公分以內。', names) : tr('瞄準時，{0}最多相差約 {1} 公分。', names, g)); }
     return out;
   }
+  // ── 和標準動作比 ──
+  // 每一鏢換成同一種進度：架鏢 0、回拉 1、放鏢 2，之後每過一次前揮的時間加 1，每 0.05 記一次手肘角度 a 和上臂角度 u（手肘比肩膀高是正的）。
+  // 只比角度，不比位置，所以人在畫面的哪裡、遠近、手臂長短、左右手、慢動作幾倍都不影響。標準動作要存的也只有這些數字
+  const PER = 20, ERR = 4; // PER：一段分幾格。ERR：量測誤差，同一鏢換瀏覽器、裁切、左右相反，角度差都在 4° 以內
+  const slope = (f, dir) => Math.atan2(f.tr.s.y - f.tr.e.y, (f.tr.e.x - f.tr.s.x) * dir) * 180 / Math.PI;
+  const progress = (th, t) => { const { set, tb, rel } = th.idx, [a, b, c] = [set, tb, rel].map(i => th.frames[i].t); return t <= b ? Math.max(0, (t - a) / (b - a || 1)) : 1 + (t - b) / (c - b); };
+  function curve(th) {
+    const f = th.frames, { set, tb, rel } = th.idx, [t0, t1, t2] = [set, tb, rel].map(i => f[i].t), last = f[f.length - 1].t, { dir, dpf } = measure(th), a = [], u = []; let i = 1;
+    for (let n = 0; n <= 3 * PER; n++) {
+      const q = n / PER, t = q <= 1 ? t0 + (t1 - t0) * q : t1 + (t2 - t1) * (q - 1); if (t > last + 1e-6) break; while (i < f.length - 1 && f[i].t < t) i++;
+      const A = f[i - 1], B = f[i], k = Math.min(1, Math.max(0, (t - A.t) / (B.t - A.t || 1))), r1 = x => Math.round(x * 10) / 10; a.push(r1(A.a + (B.a - A.a) * k)); u.push(r1(slope(A, dir) + (slope(B, dir) - slope(A, dir)) * k));
+    }
+    return { a, u, dpf: Math.round(dpf * 10) / 10 };
+  }
+  // 標準動作在某個進度的角度，沒有記錄就回傳 null
+  function pose(c, q) { const x = q * PER, i = Math.min(c.a.length - 2, Math.max(0, Math.floor(x))), k = Math.max(0, x - i); return k > 1.001 ? null : { a: c.a[i] + (c.a[i + 1] - c.a[i]) * k, u: c.u[i] + (c.u[i + 1] - c.u[i]) * k }; }
+  // 照「動作再現性」：先算三鏢之間差多少（own），再算和標準差多少（d）。rough：有一支影片在放鏢時一格就差 8° 以上，前揮那段比不準，只比架鏢到回拉
+  function versus(ths, std) {
+    const cs = ths.map(curve), rough = Math.max(median(cs.map(c => c.dpf)), std.dpf) > 8, n = rough ? PER : 2 * PER, rms = (x, y) => Math.sqrt(x.slice(0, n + 1).reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / (n + 1)), pairs = cs.flatMap((x, i) => cs.slice(i + 1).map(y => [x, y])), avg = l => l.reduce((s, v) => s + v, 0) / l.length;
+    const own = pairs.length ? { a: avg(pairs.map(([x, y]) => rms(x.a, y.a))), u: avg(pairs.map(([x, y]) => rms(x.u, y.u))) } : null, d = Object.fromEntries([['set', 0], ['tb', PER], ['rel', 2 * PER]].map(([k, i]) => [k, rough && k === 'rel' ? null : { a: avg(cs.map(c => c.a[i])) - std.a[i], u: avg(cs.map(c => c.u[i])) - std.u[i] }]));
+    return { cs, std, rough, own, d };
+  }
+  // 比較的說明。只說哪裡不同，不說對錯；差在量測誤差以內就說差不多
+  function versusNotes(v, confirmed) {
+    const out = [], add = (h, t) => out.push({ h: tr(h), t }), n = v.cs.length, say = (x, less, more, same) => Math.abs(r0(x)) <= ERR ? tr(same) : tr(x < 0 ? less : more, Math.abs(r0(x)));
+    if (v.own) add(n === 3 ? '三鏢之間' : '兩鏢之間', tr(v.rough ? '架鏢到回拉，手肘角度平均差 {0}°，上臂平均差 {1}°。' : '整個動作的手肘角度平均差 {0}°，上臂平均差 {1}°。', v.own.a.toFixed(1), v.own.u.toFixed(1)) + (Math.max(v.own.a, v.own.u) <= ERR ? tr('在量測誤差以內，看不出差別。') : tr('先練到每一鏢都一樣，再看和標準差多少。')));
+    for (const [k, h] of [['set', '架鏢和標準比'], ['tb', '回拉和標準比'], ['rel', '放鏢和標準比']]) {
+      const d = v.d[k]; if (!d) { add(h, tr('有一支影片在放鏢時只有一兩格，比不準，所以不比。兩支都用慢動作拍才看得到。')); continue; }
+      add(h, Math.max(Math.abs(r0(d.a)), Math.abs(r0(d.u))) <= ERR ? tr('手肘和上臂都差不多。') : tr('{0}，{1}。', say(d.a, '手肘多彎約 {0}°', '手肘少彎約 {0}°', '手肘差不多'), say(d.u, '上臂低約 {0}°', '上臂高約 {0}°', '上臂差不多')) + (k === 'rel' && !confirmed ? tr('放鏢點確認後會更準。') : ''));
+    }
+    return out;
+  }
   // 拍攝提醒：回傳 [原文, 數字…]，顯示時才翻譯，切換語言才跟得上
   function quality(samples, info) {
     const q = [], ok = samples.filter(s => s.p);
@@ -290,5 +322,5 @@ const Darts = (() => {
     if (info.fps < 45 && !info.slow) q.push(['這支影片約 {0} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。', Math.round(info.fps)]);
     return q;
   }
-  return { ARM, DRAWN, FEET, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, centre, feetIn, stance, makeThrow, SEEN, settle, measure, comments, balance, quality };
+  return { ARM, DRAWN, FEET, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, centre, feetIn, stance, makeThrow, SEEN, settle, measure, comments, balance, ERR, PER, progress, curve, pose, versus, versusNotes, quality };
 })();
