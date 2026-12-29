@@ -53,6 +53,14 @@ const Darts = (() => {
     out.filter(t => t < b).forEach(t => idx.push(seekTo(t))); for (let q = seekTo(b); q <= last && pts[q] < c; q++) idx.push(q); i = 0; out.filter(t => t >= c).forEach(t => idx.push(seekTo(t)));
     return idx.filter(add).sort((x, y) => x - y).map(q => q < last ? (pts[q] + pts[q + 1]) / 2 : pts[q] + 0.001).filter(t => t < dur - 0.005);
   }
+  // 換算成那一格「開頭」的時間。瀏覽器有時回報開頭，有時沒回報、只知道我們要求的正中間；
+  // 兩種混用會讓相鄰兩格的間隔變成 0.5 或 1.5 格，手肘速度算錯，放鏢點就每次不同
+  function frameTime(t, fps, pts) {
+    if (!pts) return Math.floor(t * fps + 0.25) / fps;
+    const e = t + 0.25 / fps; let a = 0, b = pts.length - 1;
+    while (a < b) { const m = (a + b + 1) >> 1; if (pts[m] <= e) a = m; else b = m - 1; }
+    return pts[a];
+  }
   // 出手前後人幾乎不移動：骨架的軀幹大小或位置突然跳掉，就是偵測錯了
   const trunk = p => { const sx = (p[11].x + p[12].x) / 2, sy = (p[11].y + p[12].y) / 2, hx = (p[23].x + p[24].x) / 2, hy = (p[23].y + p[24].y) / 2; return { x: sx, y: sy, hy, T: Math.hypot(sx - hx, sy - hy) }; };
   function body(ps) { if (!ps.length) return null; const a = ps.map(trunk); return Object.fromEntries(['x', 'y', 'hy', 'T'].map(k => [k, median(a.map(q => q[k]))])); }
@@ -81,11 +89,17 @@ const Darts = (() => {
     }
     let tb = rel;
     for (let i = rel - 1; i >= 0; i--) { if (fr[i].a < fr[tb].a) tb = i; else if (fr[i].a > fr[tb].a + 4) break; }
+    // 放鏢：手肘從 80° 伸到 150° 要花 T，先用 T 的三成平滑，再取「伸直最快那一段」（最高速的 85% 以上）的正中間。
+    // 只挑最快的一格會跟著小抖動跑，而且比鏢真正離手早；用三支影片、九次出手和逐格目測的離手點比較過
+    const upTo = (i, deg) => { while (i < n - 1 && fr[i].a < deg) i++; return i; }, i80 = upTo(tb, 80), sw = 0.3 * Math.max(0.03, fr[upTo(i80, 150)].t - fr[i80].t);
+    const sa = fr.map(f => { let a = 0, k = 0; fr.forEach(q => { const d = (q.t - f.t) / sw; if (Math.abs(d) < 3) { const g = Math.exp(-d * d / 2); a += q.a * g; k += g; } }); return a / k; });
+    const sv = i => (sa[i + 1] - sa[i - 1]) / (fr[i + 1].t - fr[i - 1].t); let top1 = -1;
+    for (let i = tb + 1; i < n - 1 && sa[i] < 175; i++) if (sa[i] > 80 && (top1 < 0 || sv(i) > sv(top1))) top1 = i;
+    if (top1 > 0) {
+      const fast = 0.85 * sv(top1); let a = top1, b = top1; while (a > tb + 1 && sv(a - 1) > fast) a--; while (b < n - 2 && sv(b + 1) > fast) b++;
+      const mid = (fr[a].t + fr[b].t) / 2; rel = a; for (let i = a; i <= b; i++) if (Math.abs(fr[i].t - mid) <= Math.abs(fr[rel].t - mid) + 1e-6) rel = i;
+    }
     // 架鏢：回拉開始之前的那一格
-    // 放鏢：依揮鏢快慢平滑後，80°～120° 之間手肘伸直最快的那一格（偵測小抖動會讓單格速度亂跳）
-    let i90 = tb; while (i90 < n - 1 && fr[i90].a < 90) i90++;
-    const sw = 0.12 * Math.max(0.05, fr[i90].t - fr[tb].t), sa = fr.map(f => { let a = 0, k = 0; fr.forEach(q => { const d = (q.t - f.t) / sw; if (Math.abs(d) < 3) { const g = Math.exp(-d * d / 2); a += q.a * g; k += g; } }); return a / k; });
-    best = -1; for (let i = tb + 1; i < n - 1 && sa[i] < 120; i++) { const v = (sa[i + 1] - sa[i - 1]) / (fr[i + 1].t - fr[i - 1].t); if (sa[i] > 80 && v > best) { best = v; rel = i; } }
     let top = tb;
     for (let i = tb - 1; i >= 0; i--) { if (fr[i].a > fr[top].a) top = i; else if (fr[i].a < fr[top].a - 2.5) break; if (fr[top].a > 100) break; }
     let set = top;
@@ -99,10 +113,12 @@ const Darts = (() => {
     const [S, E, W] = ARM[th.side], f = th.frames, { set, tb, rel } = th.idx;
     const at = i => f[i].s, fore = median(f.slice(tb, rel + 1).map(q => dist(q.s[E], q.s[W]))), cm = 25 / fore;
     const last = at(Math.min(f.length - 1, rel + 3)); const dir = Math.sign(last[W].x - last[S].x) || 1;
+    // 手臂快伸直時，單一格的肩膀座標會飄好幾公分，所以取手肘過 80° 到放鏢這一段的中位數
+    const late = f.slice(tb, rel + 1).filter((q, i, l) => q.a > 80 || i === l.length - 1).map(q => q.s[S].x);
     return {
       ang: { set: f[set].a, tb: f[tb].a, rel: f[rel].a }, cm, dir,
       relW: f[rel].w, elbowUp: (at(tb)[E].y - at(rel)[E].y) * cm,
-      sway: (at(rel)[S].x - at(set)[S].x) * dir * cm,
+      sway: (median(late) - at(set)[S].x) * dir * cm,
       dpf: Math.abs(f[Math.min(f.length - 1, rel + 1)].a - f[rel - 1].a) / 2,
       swing: f[rel].t - f[tb].t,
       path: f.slice(set, rel + 1).map(q => q.w)
@@ -138,5 +154,5 @@ const Darts = (() => {
     if (info.fps < 45 && !info.slow) q.push(`這支影片約 ${Math.round(info.fps)} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。`);
     return q;
   }
-  return { ARM, dist, median, angle, armAngle, findThrows, fineTimes, body, fits, box, makeThrow, measure, comments, quality };
+  return { ARM, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, makeThrow, measure, comments, quality };
 })();

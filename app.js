@@ -123,7 +123,7 @@ async function run(file) {
     if (!evs.length) throw new Bad('沒有找到出手動作。請確認是正側面拍攝，而且從架鏢到手伸直，整隻手臂都在畫面裡。');
     const crop = cropFor(v, evs, samples), plan = evs.map(e => Darts.fineTimes(e, fps, dur, ff?.pts)), total = plan.reduce((s, a) => s + a.length, 0), throws = [], fineRoi = around(samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + 1)).map(s => s.p), v); const near = samples.filter(s => s.p && evs.some(e => s.t > e.low - 1 && s.t < e.ext + 1)).map(s => s.p), body = Darts.body(near), tight = body && Darts.box(body, v.videoWidth, v.videoHeight); let done = 0, dup = 0, bad = 0, last = null; t0 = performance.now();
     for (let k = 0; k < evs.length; k++) {
-      const fr = []; for (const t of plan[k]) { const mt = await seek(v, t); check(); let th = thumb(v, crop); if (same(th, last)) { await wait(60); th = thumb(v, crop); }
+      const fr = []; for (const t of plan[k]) { const mt = Darts.frameTime(await seek(v, t), fps, ff?.pts); check(); let th = thumb(v, crop); if (same(th, last)) { await wait(60); th = thumb(v, crop); }
         progress(`分析第 ${k + 1} 鏢（共 ${evs.length} 鏢）`, ++done / total, t0); if (same(th, last)) { dup++; continue; } last = th; // 同一格畫面不重複放
         let p = pose(v, fineRoi); if (!Darts.fits(p, body)) p = pose(v, tight); if (!Darts.fits(p, body)) { bad++; continue; } if (p && !(fr.length && mt <= fr[fr.length - 1].t)) fr.push({ t: mt, p, img: snap(v, crop) }); live(v, p); await wait(0); }
       const th = Darts.makeThrow(fr, evs[k].side); if (th) throws.push(th);
