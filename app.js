@@ -204,17 +204,17 @@ function flyNotes() {
   const seen = new Set(), out = S.throws.map((t, i) => {
     const f = t.fly; if (!f.ok) return { ok: false, h: `${Draw.nth(i)}${T('：')}${T('看不清楚')}`, t: T(WHY[f.why]) };
     const c = f.cls, k = c.kind, up = f.launch >= 0 ? T('離手時往上約 {0}°。', Math.round(f.launch)) : T('離手時往下約 {0}°。', Math.round(-f.launch)); let say;
-    if (k === 'front' || k === 'front-') say = c.end > 3 ? T('離手後鏢頭最多低約 {0}°，後段翹到高約 {1}°。', -c.start, c.end) : T('離手後鏢頭最多低約 {0}°。', -c.start);
-    else if (k === 'front?') say = T('鏢頭由低往上翹，後段高約 {0}°。離手後的前段看不清楚，分不出輕重。', c.end);
-    else if (k === 'back') say = c.start - c.end > 10 ? T('離手後鏢頭高約 {0}°，之後壓下來。', c.start) : T('離手後鏢頭高約 {0}°。', c.start);
+    if (k === 'front' || k === 'front-') say = c.end > 3 ? T('離手後鏢翼翹起，鏢頭最多低約 {0}°，後段換鏢頭翹高約 {1}°。', -c.start, c.end) : T('離手後鏢翼翹起，鏢頭最多低約 {0}°。', -c.start);
+    else if (k === 'front?') say = T('後段鏢頭翹高約 {0}°，是鏢翼先翹、再拉過頭的樣子。離手後的前段看不清楚，分不出輕重。', c.end);
+    else if (k === 'back') say = c.start - c.end > 10 ? T('離手後鏢頭翹高約 {0}°，之後壓下來。', c.start) : T('離手後鏢頭翹高約 {0}°。', c.start);
     else if (k === 'straight') say = T('鏢身和飛行方向最多差約 {0}°。', c.max);
     else if (k === 'straight?') say = T('後段很順，但離手後的前段看不清楚，不能確定。'); else say = T(c.early ? '鏢身方向的變化不夠明顯，沒辦法判讀。' : '離手後的前段看不清楚，沒辦法判讀。');
     if (k.startsWith('front')) seen.add('front'); if (k === 'back') seen.add('back');
     return { ok: k === 'straight', h: `${Draw.nth(i)}${T('：')}${T(Draw.FLY[k])}`, t: say + up };
   });
   if (S.info.fps < 100 && S.info.swing < .45 && S.throws.some(t => t.fly.ok && /\?|unsure/.test(t.fly.cls.kind))) out.push({ ok: false, h: T('想看得更清楚'), t: T('請用慢動作拍，才看得到離手後的前段。') });
-  if (seen.has('front')) out.push({ ok: false, h: T('前旋可以檢查'), t: T('握點是不是在重心前面，是不是太晚放鏢、手腕又太早動。') });
-  if (seen.has('back')) out.push({ ok: false, h: T('後旋可以檢查'), t: T('握點是不是離重心太遠，握點以外的手指是不是太早放開。') });
+  if (seen.has('front')) out.push({ ok: false, h: T('翹鏢翼可以檢查'), t: T('握點是不是在重心前面，是不是太晚放鏢、手腕又太早動。') });
+  if (seen.has('back')) out.push({ ok: false, h: T('翹鏢頭可以檢查'), t: T('握點是不是離重心太遠，握點以外的手指是不是太早放開。') });
   return out;
 }
 

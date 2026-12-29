@@ -132,6 +132,6 @@ const Draw = (() => {
     }
     text(c, T('側面 2D 估算，公分以前臂 25 公分換算'), 42, H - 25, 20, DIM, 'left', 500);
   }
-  const FLY = { front: '前旋', 'front-': '輕微前旋', 'front?': '前旋', back: '後旋', straight: '順向飛行', 'straight?': '看不清楚', unsure: '看不清楚' };
+  const FLY = { front: '翹鏢翼', 'front-': '輕微翹鏢翼', 'front?': '翹鏢翼', back: '翹鏢頭', straight: '順向飛行', 'straight?': '看不清楚', unsure: '看不清楚' };
   return { COL, GOLD, INK, DIM, OFF, FLY, bg, head, headDark, brand, frame, flight, gauge, strip, arcs, mech, phase, paths, table, compare, text, dot, line, trace, many, title, nth, arms, at, signed };
 })();
