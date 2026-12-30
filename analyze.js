@@ -20,21 +20,23 @@ const Darts = (() => {
   const CLEAR = 0.45;
   function findThrows(samples, step, hand) {
     const run = (side, gate) => {
-      const [, E, W] = ARM[side], ok = s => s.p && s.p[E].v > gate && s.p[W].v > gate, ev = []; let low = -1, blur = 0;
+      const [S, E, W] = ARM[side], sure = s => s.p && s.p[E].v > gate && s.p[W].v > gate, all = samples.filter(s => s.p), rod = [[S, E], [E, W]], len = rod.map(([a, b]) => median(all.filter(sure).map(s => dist(s.p[a], s.p[b])))), ev = []; let low = -1, blur = 0;
+      // 深色袖子配深色背景，手伸直時手肘的可信度會掉到 0.2，但位置是對的。這隻手大多時候都清楚，而且和前或後一張差不多、手臂長度也正常，就照樣用。骨架抓錯時會亂跳，不會前後一致
+      const most = median(all.map(s => Math.min(s.p[E].v, s.p[W].v))) > CLEAR, near = (p, q) => q && [S, E, W].every(k => dist(p[k], q[k]) < 0.35 * len[1]), firm = (s, i) => most && s.p && rod.every(([a, b], j) => Math.abs(dist(s.p[a], s.p[b]) / len[j] - 1) < 0.25) && (near(s.p, samples[i - 1]?.p) || near(s.p, samples[i + 1]?.p)), ok = samples.map((s, i) => sure(s) || firm(s, i));
       samples.forEach((s, i) => {
-        if (!ok(s)) { blur++; return; }
+        if (!ok[i]) { blur++; return; }
         const up = raised(s.p, side), a = armAngle(s.p, side);
         if (!up) { low = -1; return; }
         if (a < 90) { low = i; blur = 0; }
         else if (a > 130 && low >= 0) {
           if (s.t - samples[low].t <= Math.max(1.2, 3.2 * step) + Math.min(2, blur) * step) {
-            let b = low; for (let j = low - 1; j >= 0; j--) { const q = samples[j]; if (!ok(q)) continue; if (!raised(q.p, side) || armAngle(q.p, side) >= 105) break; b = j; }
+            let b = low; for (let j = low - 1; j >= 0; j--) { const q = samples[j]; if (!ok[j]) continue; if (!raised(q.p, side) || armAngle(q.p, side) >= 105) break; b = j; }
             ev.push({ side, low: samples[low].t, ext: s.t, bent: samples[b].t });
           }
           low = -1;
         }
       });
-      const vis = median(samples.filter(s => s.p).map(s => Math.min(...ARM[side].map(i => s.p[i].v))));
+      const vis = median(all.map(s => Math.min(...ARM[side].map(i => s.p[i].v))));
       return { ev, vis: vis || 0 };
     };
     let [R, L] = ['R', 'L'].map(k => run(k, CLEAR)); if (!R.ev.length && !L.ev.length) [R, L] = ['R', 'L'].map(k => run(k, -1)); // 整支影片都不夠清楚，就全部拿來找
@@ -61,9 +63,9 @@ const Darts = (() => {
   // 兩種混用會讓相鄰兩格的間隔變成 0.5 或 1.5 格，手肘速度算錯，放鏢點就每次不同
   function frameTime(t, fps, pts) {
     if (!pts) return Math.floor(t * fps + 0.25) / fps;
-    const e = t + 0.25 / fps; let a = 0, b = pts.length - 1;
-    while (a < b) { const m = (a + b + 1) >> 1; if (pts[m] <= e) a = m; else b = m - 1; }
-    return pts[a];
+    let a = 0, b = pts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (pts[m] <= t + 1e-6) a = m; else b = m - 1; }
+    // 回報的時間可能比那一格的開頭早一點點，差不到四分之一格就算下一格。螢幕錄影的間隔忽長忽短，要用這兩格實際的間隔算，不然遇到特別短的間隔會跳過頭、漏掉真正的下一格
+    return pts[a + 1] - t < 0.25 * Math.min(1 / fps, pts[a + 1] - pts[a]) ? pts[a + 1] : pts[a];
   }
   // 出手前後人幾乎不移動：骨架的軀幹大小或位置突然跳掉，就是偵測錯了
   const trunk = p => { const sx = (p[11].x + p[12].x) / 2, sy = (p[11].y + p[12].y) / 2, hx = (p[23].x + p[24].x) / 2, hy = (p[23].y + p[24].y) / 2; return { x: sx, y: sy, hy, T: Math.hypot(sx - hx, sy - hy) }; };
@@ -111,12 +113,12 @@ const Darts = (() => {
   // 長度用整鏢的中位數，所以骨頭只會轉動、不會伸縮。方向照原本的，手肘角度和顯示的數字差在 3° 內
   const DRAWN = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28], FEET = [27, 28, 29, 30, 31, 32], JOINTS = [...DRAWN, ...FEET.slice(2)]; // FEET：腳踝、腳跟、腳尖
   const go = (o, a, b, l) => { const d = dist(a, b) || 1; return { x: o.x + (b.x - a.x) / d * l, y: o.y + (b.y - a.y) / d * l }; }; // 從 o 出發，照 a → b 的方向走 l 那麼長
-  function steady(fr, side, idx, { w: raw, dense }) {
+  function steady(fr, side, idx, { w: raw, dense }, swing) {
     const w = raw.map(x => Math.min(1, x / 0.2)); // 只有真的抓錯的格子才降權；看不清楚但位置正確的照用，揮鏢那幾格才不會被抹平
-    const [S, E, W] = ARM[side], [S2, E2, W2] = ARM[side === 'R' ? 'L' : 'R'], swing = Math.max(0.05, fr[idx.rel].t - fr[idx.tb].t), t0 = fr[idx.tb].t - 0.5 * swing, t1 = fr[idx.rel].t + 0.8 * swing;
+    const [S, E, W] = ARM[side], [S2, E2, W2] = ARM[side === 'R' ? 'L' : 'R'], t0 = fr[idx.rel].t - 1.5 * swing, t1 = fr[idx.rel].t + 0.8 * swing;
     fr.forEach((f, i) => { // 揮鏢那一段手很快，平滑要輕；瞄準和收手時重一點，身體最重
       const calm = ease(Math.max(t0 - f.t, f.t - t1) / swing, 0, 1.2), arm = reach(fr, w, i, swing * (0.13 + 0.37 * calm), dense[i] ? 1.9 : 1.3), sh = reach(fr, w, i, swing * (0.3 + 0.3 * calm), 2.6), rest = reach(fr, w, i, swing * 0.6, 2.6);
-      f.m = f.s.map(q => ({ ...q })); JOINTS.forEach(k => Object.assign(f.m[k], blend(fr, k, w, i, k === E || k === W ? arm : k === S ? sh : rest)));
+      f.m = f.s.map(q => ({ ...q })); JOINTS.forEach(k => { const q = blend(fr, k, w, i, k === E || k === W ? arm : k === S ? sh : rest); Object.assign(f.m[k], k === E || k === W ? mix(q, f.s[k], f.own?.[k] || 0) : q); });
     });
     const mid = (p, a, b) => ({ x: (p[a].x + p[b].x) / 2, y: (p[a].y + p[b].y) / 2 }), neck = p => mid(p, 11, 12), hip = p => mid(p, 23, 24), ear = p => mid(p, 7, 8);
     const good = fr.filter((_, i) => dense[i] && w[i] > 0.5), all = good.length > 5 ? good : fr, near = all.filter(f => f.t >= fr[idx.set].t && f.t <= fr[idx.rel].t), len = (a, b, l = all) => median(l.map(f => dist(a(f.m), b(f.m)))), J = k => p => p[k], arm = near.length > 3 ? near : all;
@@ -155,8 +157,19 @@ const Darts = (() => {
   }
   // 粗掃的骨架裡有沒有拍到兩隻腳：腳踝、腳跟、腳尖都看得清楚，而且沒有超出畫面。沒拍到腳就不算重心
   function feetIn(ps, W, H) { return ps.length > 0 && FEET.every(k => median(ps.map(p => p[k].v)) > SEEN && median(ps.map(p => Math.min(p[k].x, W - p[k].x, H - p[k].y))) > 0); }
+  // 揮鏢快慢的尺（swing）：平滑要多重、慢動作放慢幾倍，都照它算。原本用「回拉最深到放鏢」的時間，但有些人回拉到底會停一下再往前揮，這段時間就會多算好幾倍。
+  // 所以最多只算「手肘從 80° 伸到 150°」（rise）的 2.4 倍。量過 119 次出手：沒有停的最多 2.33 倍，停一下的職業選手是 4～6 倍
+  const HOLD = 2.4;
+  // 重複的畫面（same：和前一格是同一張，app.js 比對畫面決定的）。螢幕錄影、60 格的檔案裝 30 格的畫面，都會把同一張存成好幾格，手肘角度會被重複的格子拉走（量過差 8°），一格差幾度也會少算一半。
+  // 每張新畫面只留第一格。例外是手機匯出慢動作：每隔幾格真的多停一格，拿掉會留下空檔、放鏢點會跑掉，所以停得比平常久的，照平常的間隔留著
+  function single(fr) {
+    const at = fr.map((f, i) => i && f.same ? -1 : i).filter(i => i >= 0); if (at.length === fr.length || at.length < 5) return fr; // at：每張新畫面從第幾格開始
+    const stay = at.slice(1).map((b, k) => fr[b].t - fr[at[k]].t), usual = [...stay].sort((x, y) => x - y)[stay.length >> 2], out = [];
+    at.forEach((i, k) => { out.push(fr[i]); if (stay[k] < 1.6 * usual) return; for (let j = i + 1; j < (at[k + 1] ?? fr.length); j++) if (fr[j].t - out[out.length - 1].t > 0.75 * usual) out.push(fr[j]); });
+    return out;
+  }
   function makeThrow(frames, side) {
-    const fr = frames.filter(f => f.p); if (fr.length < 8) return null;
+    let fr = frames.filter(f => f.p); if (fr.length < 8) return null; fr = single(fr); if (fr.length < 8) return null;
     // 抓錯的格子先用前後可信的格子補回來，再算角度
     const sure = fr[0].p.map((_, k) => median(fr.map(f => f.p[k].v))), good = trust(fr, side); // sure：每個關節看不看得清楚，整鏢用同一個值，骨架才不會忽隱忽現
     const fixed = fr.map((f, i) => { if (good.w[i] >= 0.1) return f; const h = reach(fr, good.w, i, 1.2 * good.d0, 1.5, false); return { p: f.p.map((q, k) => ({ ...blend(fr, k, good.w, i, h, false), v: q.v })) }; }), sm = smooth(fixed);
@@ -171,7 +184,14 @@ const Darts = (() => {
     for (let i = rel - 1; i >= 0; i--) { if (fr[i].a < fr[tb].a) tb = i; else if (fr[i].a > fr[tb].a + 4) break; }
     // 放鏢：手肘從 80° 伸到 150° 要花 T，先用 T 的三成平滑，再取「伸直最快那一段」（最高速的 85% 以上）的正中間。
     // 只挑最快的一格會跟著小抖動跑，而且比鏢真正離手早；用三支影片、九次出手和逐格目測的離手點比較過
-    const upTo = (i, deg) => { while (i < n - 1 && fr[i].a < deg) i++; return i; }, i80 = upTo(tb, 80), sw = 0.3 * Math.max(0.03, fr[upTo(i80, 150)].t - fr[i80].t);
+    const upTo = (i, deg) => { while (i < n - 1 && fr[i].a < deg) i++; return i; }, i80 = upTo(tb, 80), rise = Math.max(0.03, fr[upTo(i80, 150)].t - fr[i80].t), sw = 0.3 * rise;
+    // 影片格數少時（手肘從 80° 伸到 150° 只有兩三格），揮鏢那幾格前後差很遠，和前後平均會偏掉：30 fps 最多偏 10°、手腕偏前臂的 19%，骨架線會離開手臂。
+    // 手一路往前走、沒有跳回來，就相信這一格自己的位置（own：0 照樣平均～1 只用自己）。慢動作格數夠多，不受影響
+    const few = 1 - ease(rise / good.d0, 5, 9), fore = median(fixed.map(f => dist(f.p[ARM[side][1]], f.p[ARM[side][2]])));
+    if (few > 0) for (let i = tb + 1; i < n - 1 && good.dense[i]; i++) {
+      fr[i].own = {}; for (const k of ARM[side].slice(1)) { const [a, b, c] = [-1, 0, 1].map(j => fixed[i + j].p[k]), u = dist(a, b), v = dist(b, c), o = few * ease(Math.max(u, v) / fore, 0.2, 0.4) * (1 - ease(Math.min(u, v) / (dist(a, c) || 1e-6), 0.55, 0.9)); Object.assign(fr[i].s[k], mix(fr[i].s[k], b, o)); fr[i].own[k] = o; }
+      fr[i].a = armAngle(fr[i].s, side);
+    }
     const sa = fr.map(f => { let a = 0, k = 0; fr.forEach(q => { const d = (q.t - f.t) / sw; if (Math.abs(d) < 3) { const g = Math.exp(-d * d / 2); a += q.a * g; k += g; } }); return a / k; });
     const sv = i => (sa[i + 1] - sa[i - 1]) / (fr[i + 1].t - fr[i - 1].t); let top1 = -1;
     for (let i = tb + 1; i < n - 1 && sa[i] < 175; i++) if (sa[i] > 80 && (top1 < 0 || sv(i) > sv(top1))) top1 = i;
@@ -193,7 +213,7 @@ const Darts = (() => {
     let set = top;
     for (let i = top; i < tb; i++) if (fr[i].a > fr[top].a - 0.25 * (fr[top].a - fr[tb].a)) set = i; else break;
     // 畫軌跡用的位置（w 手腕、e 手肘、s 肩膀）：依揮鏢快慢再平滑一次，去掉偵測的小抖動
-    const swing = Math.max(0.05, fr[rel].t - fr[tb].t), [SH, EL, W] = ARM[side], put = (id, sg, at) => {
+    const swing = Math.max(0.05, Math.min(fr[rel].t - fr[tb].t, HOLD * rise)), [SH, EL, W] = ARM[side], put = (id, sg, at) => {
       const out = fr.map(f => { let x = 0, y = 0, k = 0; fr.forEach((q, i) => { const d = (q.t - f.t) / sg; if (Math.abs(d) < 3) { const g = Math.exp(-d * d / 2), p = at(q, i); x += p.x * g; y += p.y * g; k += g; } }); return { x: x / k, y: y / k }; });
       fr.forEach((f, i) => { (f.tr ||= {})[id] = out[i]; });
     };
@@ -203,8 +223,8 @@ const Darts = (() => {
     put('s', 0.15 * swing, (_, i) => calm[i]); fr.forEach(f => { f.w = f.tr.w; });
     // 丟完、手放下來那一段每 0.125 秒才取一格，和前後平均會讓標記慢半拍，所以直接用那一格自己的位置
     for (let i = rel + 1; i < n; i++) if (!good.dense[i]) { fr[i].s = fixed[i].p.map((q, k) => ({ ...q, v: sure[k] })); fr[i].a = armAngle(fr[i].s, side); }
-    const L = steady(fr, side, { set, tb, rel }, good);
-    return { side, L, frames: fr, idx: { set, tb, rel }, fore: median(fr.slice(tb, rel + 1).map(q => dist(q.s[EL], q.s[W]))) }; // fore＝前臂長（像素）
+    const L = steady(fr, side, { set, tb, rel }, good, swing);
+    return { side, L, rise, frames: fr, idx: { set, tb, rel }, fore: median(fr.slice(tb, rel + 1).map(q => dist(q.s[EL], q.s[W]))) }; // fore＝前臂長（像素）
   }
   // 決定哪些部位要畫（v：1 畫、0 不畫）。被身體擋住或沒入鏡的部位，偵測還是會猜一個位置，畫出來會很奇怪，所以不畫。
   // 門檻 0.65：量過的影片，看得到的手 0.79 以上、腿 0.8 以上；被身體擋住的手 0.22 以下，剛好在畫面邊緣的腿約 0.5。
@@ -237,12 +257,13 @@ const Darts = (() => {
       const st = stance(th, dir), gap = (st.front.x - st.rear.x) * dir * cm, share = (f[set].c.x - st.rear.x) * dir * cm / gap, on = [st.front, st.rear].flatMap(q => [q.heel.x, q.toe.x]).map(x => (f[set].c.x - x) * dir * cm);
       com = { st, set: f[set].c, rel: f[rel].c, move: (f[rel].c.x - f[set].c.x) * dir * cm, gap, share, spot: Math.max(...on) < -3 || Math.min(...on) > 3 ? 'out' : gap < 12 ? 'close' : share > .7 ? 'front' : share < .3 ? 'rear' : 'mid' };
     }
+    const swing = Math.min(f[rel].t - f[tb].t, HOLD * th.rise); let before = rel, after = Math.min(f.length - 1, rel + 1); while (before > 1 && f[before].same) before--; while (after < f.length - 1 && f[after].same) after++; // 一格差幾度：前後都要找到不同的畫面
     return {
       com, ang: { set: f[set].a, tb: f[tb].a, rel: f[rel].a }, cm, dir,
       relW: f[rel].w, elbowUp: (at(tb)[E].y - at(rel)[E].y) * cm,
       sway: (median(late) - at(set)[S].x) * dir * cm,
-      dpf: Math.abs(f[Math.min(f.length - 1, rel + 1)].a - f[rel - 1].a) / 2,
-      swing: f[rel].t - f[tb].t,
+      dpf: Math.abs(f[after].a - f[before - 1].a) / 2,
+      swing, slow: th.rise > 0.18 && swing > 0.25, // slow：是不是慢動作。手肘從 80° 伸到 150°（rise），量過的影片一般速度 0.05～0.13 秒，放慢 4 倍 0.25 秒以上
       paths: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.tr[k])])), bones: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.rt[k])])) // bones 是黑底骨架用的軌跡
     };
   }
@@ -252,9 +273,10 @@ const Darts = (() => {
     const out = [], add = (ok, h, t, s) => out.push({ ok, h: tr(h), t, s });
     if (ms.length > 1) {
       const cm = median(ms.map(m => m.cm)), names = tr(ms.length === 3 ? '三鏢' : '兩鏢');
-      const rough = median(ms.map(m => m.dpf)), sure = rough <= 8 && confirmed;
-      if (rough <= 8 && !confirmed) add(false, '放鏢點還沒確認', tr('自動抓的放鏢點可能差幾格，角度會差 10° 以上。每一鏢都確認後，才會比較放鏢角度和位置。'), tr('放鏢角度僅供參考'));
-      if (rough > 8) add(false, '放鏢角度只能粗看', tr('這支影片在放鏢時，一格就差約 {0}°。想比較放鏢點，請用慢動作拍。', r0(rough)), tr('一格就差約 {0}°，請用慢動作拍', r0(rough)));
+      const dpf = ms.map(m => r0(m.dpf)), bad = ms.map((_, i) => i + 1).filter(i => dpf[i - 1] > FINE), rough = median(dpf), sure = !bad.length && confirmed; // 只要有一鏢看不清楚，放鏢就比不準
+      if (!bad.length && !confirmed) add(false, '放鏢點還沒確認', tr('自動抓的放鏢點可能差幾格，角度會差 10° 以上。每一鏢都確認後，才會比較放鏢角度和位置。'), tr('放鏢角度僅供參考'));
+      if (bad.length === ms.length) add(false, '放鏢角度只能粗看', tr('這支影片在放鏢時，一格就差約 {0}°。想比較放鏢點，請用慢動作拍。', rough), tr('一格就差約 {0}°，請用慢動作拍', rough));
+      else if (bad.length) { const l = bad.map(i => dpf[i - 1]), a = Math.min(...l), b = Math.max(...l), who = bad.join(tr('、')), deg = a === b ? a : a + tr('～') + b; add(false, '放鏢角度只能粗看', tr('第 {0} 鏢在放鏢時，一格就差約 {1}°。想比較放鏢點，每一鏢都要用慢動作拍。', who, deg), tr('第 {0} 鏢一格就差約 {1}°', who, deg)); }
       const rr = range(ms.map(m => r0(m.ang.rel))), lim = Math.max(6, 1.5 * rough); // 時間點本來就可能差一格
       if (sure) add(rr <= lim, rr <= lim ? '放鏢角度一致' : '放鏢角度差比較多', tr(rr <= lim ? '{0}放鏢時手肘角度相差 {1}°。' : '{0}放鏢時手肘角度相差 {1}°，試著每次在同一個位置放開。', names, rr), tr('相差 {0}°', rr));
       const tr0 = range(ms.map(m => r0(m.ang.tb)));
@@ -290,37 +312,50 @@ const Darts = (() => {
     const f = th.frames, { set, tb, rel } = th.idx, [t0, t1, t2] = [set, tb, rel].map(i => f[i].t), last = f[f.length - 1].t, { dir, dpf } = measure(th), a = [], u = []; let i = 1;
     for (let n = 0; n <= 3 * PER; n++) {
       const q = n / PER, t = q <= 1 ? t0 + (t1 - t0) * q : t1 + (t2 - t1) * (q - 1); if (t > last + 1e-6) break; while (i < f.length - 1 && f[i].t < t) i++;
-      const A = f[i - 1], B = f[i], k = Math.min(1, Math.max(0, (t - A.t) / (B.t - A.t || 1))), r1 = x => Math.round(x * 10) / 10; a.push(r1(A.a + (B.a - A.a) * k)); u.push(r1(slope(A, dir) + (slope(B, dir) - slope(A, dir)) * k));
+      const A = f[i - 1], B = f[i], k = Math.min(1, Math.max(0, (t - A.t) / (B.t - A.t || 1))), r2 = x => { const y = Math.round(x * 100) / 100; return Math.round(y) === Math.round(x) ? y : y - 0.01; }; a.push(r2(A.a + (B.a - A.a) * k)); u.push(r2(slope(A, dir) + (slope(B, dir) - slope(A, dir)) * k)); // 留兩位小數，顯示時才不會四捨五入兩次、和表格差 1°
     }
-    return { a, u, dpf: Math.round(dpf * 10) / 10 };
+    return { a, u, dpf: r0(dpf) };
   }
   // 標準動作在某個進度的角度，沒有記錄就回傳 null
   function pose(c, q) { const x = q * PER, i = Math.min(c.a.length - 2, Math.max(0, Math.floor(x))), k = Math.max(0, x - i); return k > 1.001 ? null : { a: c.a[i] + (c.a[i + 1] - c.a[i]) * k, u: c.u[i] + (c.u[i + 1] - c.u[i]) * k }; }
-  // 照「動作再現性」：先算三鏢之間差多少（own），再算和標準差多少（d）。rough：有一支影片在放鏢時一格就差 8° 以上，前揮那段比不準，只比架鏢到回拉
+  // 放鏢時一格差幾度（dpf）決定放鏢能比到什麼程度：FINE 以內比得準；到 COARSE 之間只能粗看，差距要超過「一格的誤差」才算；再多就不比
+  const FINE = 8, COARSE = 16, worst = l => Math.max(...l);
+  // 照「動作再現性」：先算三鏢之間差多少（own），再算和標準差多少（d）。放鏢只拿看得最清楚的那幾鏢來比（mine 是它們一格差幾度）。
+  // rough：前揮那段比不準，只比架鏢到回拉。rel：放鏢怎麼比（'fine'、'coarse'、'none'），who 是哪一支影片格數不夠，lim 是差多少以上才算不同
   function versus(ths, std) {
-    const cs = ths.map(curve), rough = Math.max(median(cs.map(c => c.dpf)), std.dpf) > 8, n = rough ? PER : 2 * PER, rms = (x, y) => Math.sqrt(x.slice(0, n + 1).reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / (n + 1)), pairs = cs.flatMap((x, i) => cs.slice(i + 1).map(y => [x, y])), avg = l => l.reduce((s, v) => s + v, 0) / l.length;
-    const own = pairs.length ? { a: avg(pairs.map(([x, y]) => rms(x.a, y.a))), u: avg(pairs.map(([x, y]) => rms(x.u, y.u))) } : null, d = Object.fromEntries([['set', 0], ['tb', PER], ['rel', 2 * PER]].map(([k, i]) => [k, rough && k === 'rel' ? null : { a: avg(cs.map(c => c.a[i])) - std.a[i], u: avg(cs.map(c => c.u[i])) - std.u[i] }]));
-    return { cs, std, rough, own, d };
+    const cs = ths.map(curve), good = cs.filter(c => c.dpf <= FINE), own1 = [good, cs.filter(c => c.dpf <= COARSE), cs].find(l => l.length), avg = l => l.reduce((s, v) => s + v, 0) / l.length, mine = worst(own1.map(c => c.dpf)), top = Math.max(mine, std.dpf), rough = top > FINE, rel = !rough ? 'fine' : top <= COARSE ? 'coarse' : 'none', who = std.dpf > FINE && mine > FINE ? 'both' : std.dpf > FINE ? 'std' : 'mine', R = 2 * PER;
+    // 三鏢之間只看自己的影片：每一鏢都看得清楚才比整個動作，標準影片慢不慢沒有關係
+    const whole = good.length === cs.length, n = whole ? R : PER, rms = (x, y) => Math.sqrt(x.slice(0, n + 1).reduce((s, v, i) => s + (v - y[i]) ** 2, 0) / (n + 1)), pairs = cs.flatMap((x, i) => cs.slice(i + 1).map(y => [x, y])), own = pairs.length ? { a: avg(pairs.map(([x, y]) => rms(x.a, y.a))), u: avg(pairs.map(([x, y]) => rms(x.u, y.u))), whole } : null;
+    const at = (l, i) => ({ a: avg(l.map(c => c.a[i])) - std.a[i], u: avg(l.map(c => c.u[i])) - std.u[i] }), step = c => { const da = Math.abs(c.a[R + 1] - c.a[R - 1]), du = Math.abs(c.u[R + 1] - c.u[R - 1]); return { a: c.dpf, u: da > 1 ? Math.min(c.dpf, c.dpf * du / da) : c.dpf }; }, all = [...own1, std].map(step); // step：放鏢時上臂一格差幾度，用手肘的比例換算
+    return { cs, std, rough, rel, who, mine, own, lim: rel === 'coarse' ? { a: ERR + worst(all.map(q => q.a)), u: ERR + worst(all.map(q => q.u)) } : { a: ERR, u: ERR }, d: { set: at(cs, 0), tb: at(cs, PER), rel: rel === 'none' ? null : at(own1, R) } };
   }
-  // 比較的說明。只說哪裡不同，不說對錯；差在量測誤差以內就說差不多
+  const glue = (...l) => l.reduce((a, b) => a + (b && /[!-~]$/.test(a) ? ' ' : '') + b, ''); // 把句子接起來，英文句子中間要有空格
+  // 比較的說明。只說哪裡不同，不說對錯；差在誤差以內就說差不多
   function versusNotes(v, confirmed) {
-    const out = [], add = (h, t) => out.push({ h: tr(h), t }), n = v.cs.length, say = (x, less, more, same) => Math.abs(r0(x)) <= ERR ? tr(same) : tr(x < 0 ? less : more, Math.abs(r0(x)));
-    if (v.own) add(n === 3 ? '三鏢之間' : '兩鏢之間', tr(v.rough ? '架鏢到回拉，手肘角度平均差 {0}°，上臂平均差 {1}°。' : '整個動作的手肘角度平均差 {0}°，上臂平均差 {1}°。', v.own.a.toFixed(1), v.own.u.toFixed(1)) + (Math.max(v.own.a, v.own.u) <= ERR ? tr('在量測誤差以內，看不出差別。') : tr('先練到每一鏢都一樣，再看和標準差多少。')));
+    const out = [], add = (h, t) => out.push({ h: tr(h), t }), n = v.cs.length, say = (x, lim, less, more, same) => Math.abs(r0(x)) <= lim ? tr(same) : tr(x < 0 ? less : more, Math.abs(r0(x)));
+    if (v.own) add(n === 3 ? '三鏢之間' : '兩鏢之間', glue(tr(v.own.whole ? '整個動作的手肘角度平均差 {0}°，上臂平均差 {1}°。' : '架鏢到回拉，手肘角度平均差 {0}°，上臂平均差 {1}°。', v.own.a.toFixed(1), v.own.u.toFixed(1)), tr(Math.max(v.own.a, v.own.u) <= ERR ? '在量測誤差以內，看不出差別。' : '先練到每一鏢都一樣，再看和標準差多少。')));
+    // 放鏢時一格差幾度，是哪一支影片
+    const slow = () => [tr(v.who === 'both' ? '兩支影片' : v.who === 'std' ? '標準動作' : '你的影片'), v.who === 'std' ? v.std.dpf : v.who === 'mine' ? v.mine : Math.max(v.std.dpf, v.mine)];
     for (const [k, h] of [['set', '架鏢和標準比'], ['tb', '回拉和標準比'], ['rel', '放鏢和標準比']]) {
-      const d = v.d[k]; if (!d) { add(h, tr('有一支影片在放鏢時只有一兩格，比不準，所以不比。兩支都用慢動作拍才看得到。')); continue; }
-      add(h, Math.max(Math.abs(r0(d.a)), Math.abs(r0(d.u))) <= ERR ? tr('手肘和上臂都差不多。') : tr('{0}，{1}。', say(d.a, '手肘多彎約 {0}°', '手肘少彎約 {0}°', '手肘差不多'), say(d.u, '上臂低約 {0}°', '上臂高約 {0}°', '上臂差不多')) + (k === 'rel' && !confirmed ? tr('放鏢點確認後會更準。') : ''));
+      const d = v.d[k], last = k === 'rel'; if (!d) { add(h, tr('{0}在放鏢時，一格就差約 {1}°，比不準，所以不比。放得更慢的影片才看得出來。', ...slow())); continue; }
+      const lim = last ? v.lim : { a: ERR, u: ERR }, same = Math.abs(r0(d.a)) <= lim.a && Math.abs(r0(d.u)) <= lim.u;
+      add(h, glue(same ? tr(last && v.rel === 'coarse' ? '看不出差別。' : '手肘和上臂都差不多。') : tr('{0}，{1}。', say(d.a, lim.a, '手肘多彎約 {0}°', '手肘少彎約 {0}°', '手肘差不多'), say(d.u, lim.u, '上臂低約 {0}°', '上臂高約 {0}°', '上臂差不多')), last && v.rel === 'coarse' ? tr('{0}在放鏢時，一格就差約 {1}°，只能粗看。', ...slow()) : '', last && !confirmed ? tr('放鏢點確認後會更準。') : ''));
     }
     return out;
   }
+  // 手臂伸直後的長度 ÷ 瞄準時前臂的長度。手臂是指向鏢靶的，鏡頭越斜，在畫面上就越短；瞄準時前臂接近垂直，不受影響
+  function stretch(th) {
+    const [S, E, W] = ARM[th.side], { set, tb, rel } = th.idx, f = th.frames, full = f.filter((q, i) => i > rel && q.t < f[rel].t + 1.5 * HOLD * th.rise + 0.1 && q.a > 150).map(({ s }) => dist(s[S], s[E]) + dist(s[E], s[W])); return full.length ? median(full) / median(f.slice(set, tb + 1).map(({ s }) => dist(s[E], s[W]))) : null;
+  }
   // 拍攝提醒：回傳 [原文, 數字…]，顯示時才翻譯，切換語言才跟得上
-  function quality(samples, info) {
-    const q = [], ok = samples.filter(s => s.p);
-    if (ok.length) {
-      const ratio = median(ok.map(s => Math.abs(s.p[11].x - s.p[12].x) / (Math.abs((s.p[23].y + s.p[24].y) / 2 - (s.p[11].y + s.p[12].y) / 2) || 1)));
-      if (ratio > 0.75) q.push(['看起來不是正側面，角度會不準。鏡頭請和投擲方向垂直。']);
-    }
-    if (info.fps < 45 && !info.slow) q.push(['這支影片約 {0} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。', Math.round(info.fps)]);
+  function quality(ths, fps) {
+    // 不能用肩膀寬度判斷：側身站的人從胸口那一側拍，肩膀本來就很寬（正側面也量到 0.78），會誤報。
+    // 正側面拍的影片都在 1.95～2.7，1.7 大約是鏡頭偏 40 度以上
+    const q = [], r = ths.map(stretch).filter(Boolean), ms = ths.map(measure), fast = ms.map((m, i) => m.slow ? 0 : i + 1).filter(Boolean); if (r.length && median(r) < 1.7) q.push(['看起來不是正側面，角度會不準。鏡頭請和投擲方向垂直。']);
+    if (fast.length === ths.length) { if (fps < 45) q.push(['這支影片約 {0} fps，放鏢瞬間只有一兩格，建議用 60 fps 或慢動作拍。', Math.round(fps)]); } else if (fast.length) q.push(['第 {0} 鏢是一般速度，放鏢瞬間只有一兩格，角度只能粗看。', fast]);
     return q;
   }
-  return { ARM, DRAWN, FEET, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, centre, feetIn, stance, makeThrow, SEEN, settle, measure, comments, balance, ERR, PER, progress, curve, pose, versus, versusNotes, quality };
+  // 選標準動作時先選哪一鏢：放鏢時一格差最少的（慢動作）。差不多就用第一鏢
+  function clearest(ths) { const d = ths.map(t => r0(measure(t).dpf)), i = d.indexOf(Math.min(...d)); return d[0] > FINE && d[i] < 0.75 * d[0] ? i : 0; }
+  return { ARM, DRAWN, FEET, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, centre, feetIn, stance, makeThrow, SEEN, settle, measure, comments, balance, ERR, PER, progress, curve, pose, versus, versusNotes, FINE, COARSE, stretch, quality, clearest };
 })();

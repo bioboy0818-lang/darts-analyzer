@@ -7,10 +7,10 @@ const Draw = (() => {
     c.font = `${w} ${size}px ${font()}`; if (max) { const m = c.measureText(s).width; if (m > max) c.font = `${w} ${size * max / m}px ${font()}`; }
     c.fillStyle = col; c.textAlign = al; c.fillText(s, x, y);
   };
-  // 會自動折行的字，回傳下一行的位置。中文、日文逐字折，英文逐詞折，標點不放在行首
-  function para(c, s, x, y, size, col, max, gap = size * 1.36) {
-    c.font = `500 ${size}px ${font()}`; let row = ''; const put = () => { text(c, row.trim(), x, y, size, col, 'left', 500); y += gap; row = ''; };
-    for (const w of s.match(/[\x21-\x7e°’“”]+[，。、：；]?\s*|[^\x21-\x7e][，。、：；]?/g) || []) { c.font = `500 ${size}px ${font()}`; if (row && c.measureText((row + w).trim()).width > max) put(); row += w; } if (row.trim()) put(); return y;
+  // 把一段字折成好幾行。中文、日文逐字折，英文逐詞折，標點不放在行首
+  function wrap(c, s, size, max) {
+    c.font = `500 ${size}px ${font()}`; const out = []; let row = '';
+    for (const w of s.match(/[\x21-\x7e°’“”–～]+[，。、：；]?\s*|[^\x21-\x7e][，。、：；]?/g) || []) { if (row && c.measureText((row + w).trim()).width > max) { out.push(row.trim()); row = ''; } row += w; } if (row.trim()) out.push(row.trim()); return out;
   }
   const line = (c, pts, col, w, dash) => { if (pts.length < 2) return; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.strokeStyle = col; c.lineWidth = w; c.lineCap = dash && dash[0] ? 'butt' : 'round'; c.lineJoin = 'round'; c.setLineDash(dash || []); c.stroke(); c.setLineDash([]); };
   const dot = (c, p, r, fill, st) => { c.beginPath(); c.arc(p.x, p.y, r, 0, 7); if (fill) { c.fillStyle = fill; c.fill(); } if (st) { c.strokeStyle = st; c.lineWidth = r * .45; c.stroke(); } };
@@ -93,26 +93,34 @@ const Draw = (() => {
   // 手臂的三個點：從肩膀 o 出發，照手肘角度 a、上臂角度 u 畫。ua、fa 是上臂、前臂在畫面上的長度，d 是往哪邊丟
   const limb = (o, q, ua, fa, d) => { const u = q.u * Math.PI / 180, g = u + Math.PI - q.a * Math.PI / 180, e = { x: o.x + d * ua * Math.cos(u), y: o.y - ua * Math.sin(u) }; return [o, e, { x: e.x + d * fa * Math.cos(g), y: e.y - fa * Math.sin(g) }]; };
   // 標準動作的影子：從自己的肩膀畫出去，角度照標準，手臂長度用自己的。回傳標準動作這時候的角度
-  function ghost(c, o, th, t, std, k, d) { const n = Darts.progress(th, t), q = Darts.pose(std, n); if (!q) return null; c.globalAlpha = .45; line(c, limb(o, q, th.L.ua * k, th.L.fa * k, d), '#fff', th.fore * k * .34); c.globalAlpha = 1; return n <= 2 ? q : null; }
-  // 架鏢、回拉、放鏢各一格：白色粗線是標準動作，細線是每一鏢。cs 沒有給就只畫標準動作
-  function moments(c, std, cs, x, y, w, d, rough) {
+  // 放鏢比不準時（dpf 是自己這一鏢在放鏢時一格差幾度），前揮之後就不寫數字
+  function ghost(c, o, th, t, std, k, d, dpf) { const n = Darts.progress(th, t), q = Darts.pose(std, n); if (!q) return null; c.globalAlpha = .45; line(c, limb(o, q, th.L.ua * k, th.L.fa * k, d), '#fff', th.fore * k * .34); c.globalAlpha = 1; return n <= (Math.max(std.dpf, dpf) > Darts.COARSE ? 1 : 2) ? q : null; }
+  // 架鏢、回拉、放鏢各一格：白色粗線是標準動作，細線是每一鏢。cs 沒有給就只畫標準動作。rel 是放鏢能比到什麼程度（Darts.versus）
+  function moments(c, std, cs, x, y, w, d, rel) {
+    const none = rel === 'none', blur = v => v.dpf > (rel === 'fine' ? Darts.FINE : Darts.COARSE); // blur：其他鏢看得清楚、只有這一鏢看不清楚，放鏢那格就不畫它
     // 三格用同一個比例，手肘抬得多高都放得下
-    const W = (w - 20) / 3, H = cs ? 312 : 262, at0 = i => [std, ...(cs || [])].flatMap(v => limb({ x: 0, y: 0 }, { a: v.a[i], u: v.u[i] }, 28, 25, 1)), pts = [0, Darts.PER, ...(rough ? [] : [2 * Darts.PER])].flatMap(at0), [x0, x1, y0, y1] = [Math.min(...pts.map(p => p.x)), Math.max(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.y))], k = Math.min((W - 48) / (x1 - x0), (H - (cs ? 186 : 128)) / (y1 - y0)), side = (W - (x1 - x0) * k) / 2 - x0 * k;
+    const W = (w - 20) / 3, H = cs ? 312 : 262, at0 = i => [std, ...(cs || [])].flatMap(v => limb({ x: 0, y: 0 }, { a: v.a[i], u: v.u[i] }, 28, 25, 1)), pts = [0, Darts.PER, ...(none ? [] : [2 * Darts.PER])].flatMap(at0), [x0, x1, y0, y1] = [Math.min(...pts.map(p => p.x)), Math.max(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.y))], k = Math.min((W - 48) / (x1 - x0), (H - (cs ? 186 : 128)) / (y1 - y0)), side = (W - (x1 - x0) * k) / 2 - x0 * k;
     [['架鏢', 0], ['回拉', Darts.PER], ['放鏢', 2 * Darts.PER]].forEach(([n, i], j) => {
-      const X = x + j * (W + 10), o = { x: d > 0 ? X + side : X + W - side, y: y + 70 - y0 * k }, at = v => ({ a: v.a[i], u: v.u[i] }), arm = v => limb(o, at(v), 28 * k, 25 * k, d); c.fillStyle = '#00000059'; c.beginPath(); c.roundRect(X, y, W, H, 14); c.fill(); text(c, T(n), X + W / 2, y + 42, 34, GOLD, 'center', 700, W - 12);
-      if (rough && j === 2) return text(c, T('格數太少，不比'), X + W / 2, y + H / 2 + 14, 30, DIM, 'center', 600, W - 16);
-      c.globalAlpha = cs ? .5 : .85; line(c, arm(std), '#fff', 24); c.globalAlpha = 1; (cs || []).forEach((v, z) => { const l = arm(v); line(c, l, '#000', 11); line(c, l, COL[z], 6); l.slice(1).forEach(q => dot(c, q, 7, COL[z], '#000')); }); dot(c, o, 11, INK, '#000');
-      text(c, cs ? T('標準 {0}°', Math.round(std.a[i])) : Math.round(std.a[i]) + '°', X + W / 2, y + H - (cs ? 60 : 18), 34, INK, 'center', 700, W - 12); (cs || []).forEach((v, z) => text(c, Math.round(v.a[i]) + '°', X + W * (.5 + (z - (cs.length - 1) / 2) * .325), y + H - 17, 29, COL[z], 'center', 700));
+      const X = x + j * (W + 10), o = { x: d > 0 ? X + side : X + W - side, y: y + 70 - y0 * k }, at = v => ({ a: v.a[i], u: v.u[i] }), arm = v => limb(o, at(v), 28 * k, 25 * k, d); c.fillStyle = '#00000059'; c.beginPath(); c.roundRect(X, y, W, H, 14); c.fill(); text(c, T(j === 2 && rel === 'coarse' ? '放鏢（粗看）' : n), X + W / 2, y + 42, 34, GOLD, 'center', 700, W - 12);
+      if (none && j === 2) return text(c, T('格數太少，不比'), X + W / 2, y + H / 2 + 14, 30, DIM, 'center', 600, W - 16);
+      c.globalAlpha = cs ? .5 : .85; line(c, arm(std), '#fff', 24); c.globalAlpha = 1; (cs || []).forEach((v, z) => { if (j === 2 && blur(v)) return; const l = arm(v); line(c, l, '#000', 11); line(c, l, COL[z], 6); l.slice(1).forEach(q => dot(c, q, 7, COL[z], '#000')); }); dot(c, o, 11, INK, '#000');
+      text(c, cs ? T('標準 {0}°', Math.round(std.a[i])) : Math.round(std.a[i]) + '°', X + W / 2, y + H - (cs ? 60 : 18), 34, INK, 'center', 700, W - 12); (cs || []).forEach((v, z) => text(c, j === 2 && blur(v) ? '–' : Math.round(v.a[i]) + '°', X + W * (.5 + (z - (cs.length - 1) / 2) * .325), y + H - 17, 29, COL[z], 'center', 700));
     }); return y + H;
   }
-  // 比較圖：上面是圖例和三個時間點，下面是整個動作的手肘角度變化，白色帶狀是量測誤差。寬度以 680 設計
+  // 比較圖：上面是圖例和三個時間點，下面是整個動作的手肘角度變化，白色帶狀是量測誤差。寬度以 680 設計，高度固定是寬度的 712/680 倍
+  const VS = 712 / 680;
   function versus(c, v, x, y, w, d) {
     const z = w / 680; c.save(); c.translate(x, y); c.scale(z, z); const std = v.std, n = v.rough ? Darts.PER : 2 * Darts.PER; let lx = 0; [['標準動作', '#fff', 13], ...v.cs.map((_, i) => [i, COL[i], 6])].forEach(([s, col, wd]) => { const t = typeof s === 'number' ? nth(s) : T(s); line(c, [{ x: lx + 8, y: 20 }, { x: lx + 34, y: 20 }], col, wd); text(c, t, lx + 48, 31, 30, INK, 'left', 600, 170); lx += 48 + Math.min(170, c.measureText(t).width) + 20; });
-    let q = moments(c, std, v.cs, 0, 52, 680, d, v.rough) + 48; text(c, T(v.rough ? '架鏢到回拉的手肘角度' : '整個動作的手肘角度'), 0, q, 32, GOLD, 'left', 700, 680); q += 20;
-    const all = [std, ...v.cs].flatMap(e => e.a.slice(0, n + 1)), lo = Math.min(...all) - 7, hi = Math.max(...all) + 7, h = 230, X = i => 74 + 598 * i / n, Y = a => q + h * (1 - (a - lo) / (hi - lo)), pts = e => e.a.slice(0, n + 1).map((a, i) => ({ x: X(i), y: Y(a) }));
+    let q = moments(c, std, v.cs, 0, 52, 680, d, v.rel) + 48; text(c, T(v.rough ? '架鏢到回拉的手肘角度' : '整個動作的手肘角度'), 0, q, 32, GOLD, 'left', 700, 680); q += 20;
+    const all = [std, ...v.cs].flatMap(e => e.a.slice(0, n + 1)), lo = Math.min(...all) - 7, hi = Math.max(...all) + 7, h = 230, X = i => 74 + 598 * i / n, Y = a => q + h * (1 - (a - lo) / (hi - lo)), pts = e => e.a.slice(0, (e.dpf > Darts.FINE ? Darts.PER : n) + 1).map((a, i) => ({ x: X(i), y: Y(a) })); // 一般速度的那一鏢，前揮只有幾格，只畫到回拉
     const st = hi - lo > 60 ? 30 : 10; for (let a = Math.ceil(lo / st) * st; a < hi; a += st) { line(c, [{ x: 74, y: Y(a) }, { x: 672, y: Y(a) }], '#4b3f26', 2); text(c, a + '°', 64, Y(a) + 10, 28, DIM, 'right', 500); }
     [['架鏢', 0, 'left'], ['回拉', Darts.PER, v.rough ? 'right' : 'center'], ['放鏢', 2 * Darts.PER, 'right']].forEach(([s, i, al]) => { if (i > n) return; line(c, [{ x: X(i), y: q }, { x: X(i), y: q + h }], '#4b3f26', 2); text(c, T(s), X(i), q + h + 36, 30, DIM, al, 500, 190); });
-    c.fillStyle = '#ffffff30'; c.beginPath(); const b = pts(std), e = Darts.ERR / (hi - lo) * h; b.forEach((o, i) => c[i ? 'lineTo' : 'moveTo'](o.x, o.y - e)); [...b].reverse().forEach(o => c.lineTo(o.x, o.y + e)); c.fill(); line(c, b, '#fff', 6); v.cs.forEach((o, i) => line(c, pts(o), COL[i], 4)); c.restore(); return y + (q + h + 50) * z;
+    c.fillStyle = '#ffffff30'; c.beginPath(); const b = pts(std), e = Darts.ERR / (hi - lo) * h; b.forEach((o, i) => c[i ? 'lineTo' : 'moveTo'](o.x, o.y - e)); [...b].reverse().forEach(o => c.lineTo(o.x, o.y + e)); c.fill(); line(c, b, '#fff', 6); v.cs.forEach((o, i) => line(c, pts(o), COL[i], 4)); c.restore(); return y + w * VS;
+  }
+  // 影片片尾的比較頁：比較圖加說明，寬 720。英文、日文比較長，放不下（超過 y1）就把字縮小
+  function versusPage(c, v, notes, d, y1 = 1205) {
+    let y = versus(c, v, 80, 168, 560, d) + 32, s = 25; const all = s => notes.map(n => wrap(c, n.t, s, 664)), high = s => all(s).reduce((h, l) => h + s * (1.76 + 1.24 * l.length), 0); while (s > 16 && y + high(s) > y1) s--;
+    all(s).forEach((l, i) => { text(c, notes[i].h, 28, y, s, GOLD, 'left', 700, 664); y += s * 1.28; l.forEach(r => { text(c, r, 28, y, s, INK, 'left', 500); y += s * 1.24; }); y += s * .48; }); return s;
   }
   // 出手的一格。img 沒有給就是黑底骨架；crop 是影片中的範圍，box 是畫在 canvas 上的位置；past 是前面幾鏢的軌跡，std 是標準動作
   // 黑底用固定骨長的骨架（r、rt）；有真人畫面時，投擲手貼著真人（s、tr），身體用平滑過的位置（m）
@@ -120,7 +128,7 @@ const Draw = (() => {
     const k = box.w / crop.w, m = p => ({ x: box.x + (p.x - crop.x) * k, y: box.y + (p.y - crop.y) * k, v: p.v }), f = th.frames[i], arm = Darts.ARM[th.side], [S, E, W] = arm, { set, rel } = th.idx, show = arms(parts), com = parts.includes('c') && th.feet && Darts.measure(th);
     c.save(); c.beginPath(); c.roundRect(box.x, box.y, box.w, box.h, img ? 14 : 0); c.clip(); c.fillStyle = '#000'; c.fillRect(box.x, box.y, box.w, box.h);
     const u = img ? Math.max(box.h / 800, box.w / 1100) : th.fore * k / 125, p = (img ? f.s : f.r).map(m), b = f.m.map(m), tr = img ? 'tr' : 'rt';
-    const m0 = std && parts.includes('m') ? Darts.measure(th) : null; let mark = null; if (img) { c.drawImage(img, box.x, box.y, box.w, box.h); body(c, b, th.side, u, com); } if (m0) mark = ghost(c, p[S], th, f.t, std, k, m0.dir);
+    const m0 = std && parts.includes('m') ? Darts.measure(th) : null; let mark = null; if (img) { c.drawImage(img, box.x, box.y, box.w, box.h); body(c, b, th.side, u, com); } if (m0) mark = ghost(c, p[S], th, f.t, std, k, m0.dir, m0.dpf);
     if (!img) mech(c, f.r, m, th.side, u, MINT, false, com);
     if (com) weight(c, m(f.c), m({ x: 0, y: floor(com.com.st, com.cm) }).y, img ? u : u * 1.1, color);
     const w = (img ? 7 : 6) * u;
@@ -188,7 +196,7 @@ const Draw = (() => {
   // 比較圖：依勾選的項目決定要畫哪些區塊，高度跟著變
   function compare(cv, ms, notes, parts, throws, v) {
     const w = cv.width, arm = arms(parts).length > 0, fly = parts.includes('d') && throws.some(t => t.fly?.ok), flyN = throws.filter(t => t.fly?.ok).length, com = parts.includes('c') && ms.every(m => m.com), vs = parts.includes('m') && v, rows = notes.slice(0, 4);
-    const yT = arm ? 815 : 290, yN = yT + 131 + ms.length * 52, yV = yN + rows.length * 52 + 10, yC = yV + (vs ? 1010 : 0), yF = yC + (com ? 130 + ms.length * 150 : 0), H = Math.max(1350, yF + (fly ? 350 + flyN * 128 : 0) + 75); cv.height = H;
+    const yT = arm ? 815 : 290, yN = yT + 131 + ms.length * 52, yV = yN + rows.length * 52 + 10, yC = yV + (vs ? 80 + (w - 84) * VS : 0), yF = yC + (com ? 130 + ms.length * 150 : 0), H = Math.max(1350, yF + (fly ? 350 + flyN * 128 : 0) + 75); cv.height = H;
     const c = cv.getContext('2d'); bg(c, w, H); head(c, w, arm ? title(ms.length) : T(vs ? '和標準動作比較' : fly ? '飛鏢飛行' : '身體重心')); paths(c, ms, { x: 42, y: 245, w: w - 84, h: 500 }, 1, parts); table(c, ms, 42, yT, w - 84);
     const zh = window.I18N?.lang === 'zh', x2 = zh ? 380 : 500; rows.forEach((n, i) => { const y = yN + i * 52; text(c, n.ok ? '✓' : '!', 58, y, 32, n.ok ? MINT : GOLD, 'center', 700); text(c, n.h, 92, y, 30, INK, 'left', 600, x2 - 108); text(c, n.s, x2, y, 25, DIM, 'left', 500, w - 42 - x2); });
     if (vs) { text(c, T('和標準動作比較'), 42, yV + 44, 34, GOLD); versus(c, v, 42, yV + 72, w - 84, ms[0].dir); }
@@ -201,5 +209,5 @@ const Draw = (() => {
     text(c, T('側面 2D 估算，公分以前臂 25 公分換算'), 42, H - 25, 20, DIM, 'left', 500);
   }
   const FLY = { front: '翹鏢翼', 'front-': '輕微翹鏢翼', 'front?': '翹鏢翼', back: '翹鏢頭', straight: '順向飛行', 'straight?': '看不清楚', unsure: '看不清楚' };
-  return { COL, GOLD, INK, DIM, OFF, FLY, bg, head, headDark, brand, frame, flight, gauge, strip, arcs, stances, standing, moments, versus, mech, phase, paths, table, compare, para, text, dot, line, trace, many, title, nth, arms, at, signed };
+  return { COL, GOLD, INK, DIM, OFF, FLY, bg, head, headDark, brand, frame, flight, gauge, strip, arcs, stances, standing, moments, versus, versusPage, mech, phase, paths, table, compare, text, dot, line, trace, many, title, nth, arms, at, signed };
 })();
