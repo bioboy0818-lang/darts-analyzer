@@ -246,6 +246,7 @@ const Darts = (() => {
     const f = th.frames.slice(th.idx.set, th.idx.rel + 1), at = k => ({ x: median(f.map(q => q.m[k].x)), y: median(f.map(q => q.m[k].y)) }), foot = A => { const heel = at(A + 2), toe = at(A + 4); return { ankle: at(A), heel, toe, x: (heel.x + toe.x) / 2 }; };
     const [a, b] = [foot(27), foot(28)], front = a.x * dir > b.x * dir ? a : b; return { front, rear: front === a ? b : a, ground: Math.max(...[a, b].flatMap(q => [q.heel.y, q.toe.y])) };
   }
+  const LIFT = 110;
   function measure(th) {
     const [S, E, W] = ARM[th.side], f = th.frames, { set, tb, rel } = th.idx;
     const at = i => f[i].s, fore = median(f.slice(tb, rel + 1).map(q => dist(q.s[E], q.s[W]))), cm = 25 / fore;
@@ -258,39 +259,60 @@ const Darts = (() => {
       com = { st, set: f[set].c, rel: f[rel].c, move: (f[rel].c.x - f[set].c.x) * dir * cm, gap, share, spot: Math.max(...on) < -3 || Math.min(...on) > 3 ? 'out' : gap < 12 ? 'close' : share > .7 ? 'front' : share < .3 ? 'rear' : 'mid' };
     }
     const swing = Math.min(f[rel].t - f[tb].t, HOLD * th.rise); let before = rel, after = Math.min(f.length - 1, rel + 1); while (before > 1 && f[before].same) before--; while (after < f.length - 1 && f[after].same) after++; // 一格差幾度：前後都要找到不同的畫面
+    // 手肘高度：dip 是架鏢到回拉（負的是往下沉），lift 是前揮到手肘伸到 LIFT 度時，比回拉最深時高多少。
+    // 不用放鏢那一格：一般速度的影片差一格就差 2～3 公分，三鏢會被當成不一樣。每一鏢都看伸到同一個角度的時候，同一鏢重算只差約 0.2 公分
+    const y = i => at(i)[E].y, j = f.findIndex((q, i) => i > tb && q.a >= LIFT), part = j < 0 ? 0 : Math.max(0, Math.min(1, (LIFT - f[j - 1].a) / (f[j].a - f[j - 1].a || 1)));
     return {
       com, ang: { set: f[set].a, tb: f[tb].a, rel: f[rel].a }, cm, dir,
-      relW: f[rel].w, elbowUp: (at(tb)[E].y - at(rel)[E].y) * cm,
+      relW: f[rel].w, dip: (y(set) - y(tb)) * cm, lift: (y(tb) - (j < 0 ? y(rel) : y(j - 1) + (y(j) - y(j - 1)) * part)) * cm,
       sway: (median(late) - at(set)[S].x) * dir * cm,
       dpf: Math.abs(f[after].a - f[before - 1].a) / 2,
       swing, slow: th.rise > 0.18 && swing > 0.25, // slow：是不是慢動作。手肘從 80° 伸到 150°（rise），量過的影片一般速度 0.05～0.13 秒，放慢 4 倍 0.25 秒以上
       paths: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.tr[k])])), bones: Object.fromEntries(['w', 'e', 's'].map(k => [k, f.slice(set, rel + 1).map(q => q.rt[k])])) // bones 是黑底骨架用的軌跡
     };
   }
-  const range = a => Math.max(...a) - Math.min(...a), r0 = x => Math.round(x);
-  // 評語：ok 是打勾或驚嘆號，h 標題，t 網頁用的完整句子，s 圖片用的短句
+  const range = a => Math.max(...a) - Math.min(...a), r0 = x => Math.round(x), up1 = x => Math.max(1, r0(x)); // up1：不到 1 公分的差別量不出來，都寫「約 1 公分」
+  // ── 結果說明 ──
+  // 敘述的順序：先說三鏢差多少，再說代表什麼，不一樣時才說可以檢查哪裡。有動不一定是錯，要對照落點看，一次只改一個地方。
+  // LIM：三鏢相差多少以內算一樣。同一鏢重算時，角度約差 1°，手肘和肩膀約差 0.3 公分（標準差），只有量測誤差的話很少會超過
+  const LIM = { set: 5, tb: 5, lift: 2, dip: 2, pos: 3, sway: 3 };
+  // 每一項相差多少（d）、是分界的幾倍（x）。放鏢要每一鏢都看得清楚、也都確認過才算（sure）；bad 是放鏢看不清楚的那幾鏢
+  function spread(ms, confirmed) {
+    const dpf = ms.map(m => r0(m.dpf)), bad = ms.map((_, i) => i + 1).filter(i => dpf[i - 1] > FINE), rough = median(dpf), sure = !bad.length && confirmed, deg = k => range(ms.map(m => r0(m.ang[k]))), cm = k => r0(range(ms.map(m => m[k]))); // 都用四捨五入後的數字判斷，和畫面上寫的才會一致
+    const d = { set: deg('set'), tb: deg('tb'), lift: cm('lift'), dip: cm('dip'), sway: cm('sway') }, lim = { ...LIM, rel: Math.max(6, 1.5 * rough) }; // 放鏢的時間點本來就可能差一格
+    if (sure) { d.rel = deg('rel'); d.pos = r0(Math.max(0, ...ms.flatMap((a, i) => ms.slice(i + 1).map(b => dist(a.relW, b.relW)))) * median(ms.map(m => m.cm))); }
+    return { d, x: Object.fromEntries(Object.keys(d).map(k => [k, d[k] / lim[k]])), sure, bad, dpf, rough };
+  }
+  // 最上面的重點：h 標題，t 一句話，list 是對照落點後怎麼做，miss 是沒有比到的。
+  // 找超過分界最多的那一項。放鏢的角度和位置是前面動作的結果，所以前面有不一樣就先說前面，都一樣才說放鏢。全部沒有超過，就說每一鏢很接近。每一鏢都確認前先不說（null）
+  const ITEM = { set: '架鏢角度', tb: '回拉深度', lift: '前揮時手肘的高度', dip: '回拉時手肘的高度', rel: '放鏢角度', pos: '放鏢位置', sway: '肩膀移動' };
+  function verdict(ms, confirmed) {
+    if (ms.length < 2) return { k: null, h: tr('只有一鏢，看不出每次是不是一樣'), t: tr('一次拍三鏢，才能比較。'), list: [], miss: '' }; if (!confirmed) return null;
+    const { x, sure } = spread(ms, true), most = l => l.reduce((a, b) => x[b] > x[a] ? b : a), k = [most(['set', 'tb', 'dip', 'lift', 'sway']), ...sure ? [most(['rel', 'pos'])] : []].find(q => x[q] > 1), miss = sure ? '' : tr('放鏢那一刻看不清楚，沒有算進來。'), rows = l => l.map(r => r.map(s => tr(s)));
+    return k ? { k, h: tr('先看這一項：{0}', tr(ITEM[k])), t: tr('{0}在這裡差比較多。接著看落點：', tr(ms.length === 3 ? '三鏢' : '兩鏢')), list: rows([['落點也散開', '先練這一項，一次只改一個地方。'], ['落點還是集中', '不用急著改。']]), miss }
+      : { k: null, h: tr('從側面看，每一鏢都很接近'), t: tr('接著看落點：'), list: rows([['集中又準', '維持現在的動作。'], ['集中但偏了', '先檢查站的位置和瞄準方向。'], ['散開', '差別可能太小、量不出來，或在側面看不到的地方，例如手指和左右方向。']]), miss };
+  }
+  // 每一項的說明，照出手的順序。ok 是打勾或驚嘆號，h 標題，t 網頁用的完整句子，s 圖片用的短句
   function comments(ms, confirmed) {
-    const out = [], add = (ok, h, t, s) => out.push({ ok, h: tr(h), t, s });
-    if (ms.length > 1) {
-      const cm = median(ms.map(m => m.cm)), names = tr(ms.length === 3 ? '三鏢' : '兩鏢');
-      const dpf = ms.map(m => r0(m.dpf)), bad = ms.map((_, i) => i + 1).filter(i => dpf[i - 1] > FINE), rough = median(dpf), sure = !bad.length && confirmed; // 只要有一鏢看不清楚，放鏢就比不準
-      if (!bad.length && !confirmed) add(false, '放鏢點還沒確認', tr('自動抓的放鏢點可能差幾格，角度會差 10° 以上。每一鏢都確認後，才會比較放鏢角度和位置。'), tr('放鏢角度僅供參考'));
-      if (bad.length === ms.length) add(false, '放鏢角度只能粗看', tr('這支影片在放鏢時，一格就差約 {0}°。想比較放鏢點，請用慢動作拍。', rough), tr('一格就差約 {0}°，請用慢動作拍', rough));
-      else if (bad.length) { const l = bad.map(i => dpf[i - 1]), a = Math.min(...l), b = Math.max(...l), who = bad.join(tr('、')), deg = a === b ? a : a + tr('～') + b; add(false, '放鏢角度只能粗看', tr('第 {0} 鏢在放鏢時，一格就差約 {1}°。想比較放鏢點，每一鏢都要用慢動作拍。', who, deg), tr('第 {0} 鏢一格就差約 {1}°', who, deg)); }
-      const rr = range(ms.map(m => r0(m.ang.rel))), lim = Math.max(6, 1.5 * rough); // 時間點本來就可能差一格
-      if (sure) add(rr <= lim, rr <= lim ? '放鏢角度一致' : '放鏢角度差比較多', tr(rr <= lim ? '{0}放鏢時手肘角度相差 {1}°。' : '{0}放鏢時手肘角度相差 {1}°，試著每次在同一個位置放開。', names, rr), tr('相差 {0}°', rr));
-      const tr0 = range(ms.map(m => r0(m.ang.tb)));
-      add(tr0 <= 5, tr0 <= 5 ? '回拉深度一致' : '回拉深度不太一樣', tr(tr0 <= 5 ? '{0}回拉最深時相差 {1}°。' : '{0}回拉最深時相差 {1}°，回拉的終點可以找一個固定的感覺。', names, tr0), tr('最深時相差 {0}°', tr0));
-      let d = 0; ms.forEach((a, i) => ms.forEach((b, j) => { if (j > i) d = Math.max(d, dist(a.relW, b.relW)); }));
-      d *= cm; if (sure) add(d <= 3, d <= 3 ? '放鏢位置集中' : '放鏢位置比較分散', tr('放鏢時手腕位置最多差約 {0} 公分。', d.toFixed(1)), tr('手腕位置最多差約 {0} 公分', d.toFixed(1)));
+    const out = [], n = ms.length, names = tr(n === 3 ? '三鏢' : '兩鏢'), add = (ok, h, t, s) => out.push({ ok, h: tr(h), t: glue(...t.filter(Boolean)), s }), { d, x, sure, bad, dpf, rough } = spread(ms, confirmed), same = k => x[k] <= 1, most = k => Math.max(...ms.map(m => Math.abs(m[k]))), alike = n > 1 && tr('每一鏢都差不多。');
+    if (n > 1) { const a = same('set'), b = same('tb'); add(a && b, a && b ? '架鏢和回拉一致' : a ? '回拉深度不太一樣' : b ? '架鏢角度不太一樣' : '架鏢和回拉不太一樣', [tr('{0}的手肘角度，架鏢相差 {1}°，回拉最深時相差 {2}°。', names, d.set, d.tb), !a && tr('可以檢查每次舉起來瞄準的位置是不是一樣。'), !b && tr('可以檢查每次是不是拉到同一個地方。')], tr('架鏢差 {0}°，回拉差 {1}°', d.set, d.tb)); }
+    { // 手肘高度：先看前揮時抬高多少，再看回拉時有沒有往下沉（超過一半的鏢都這樣才說）
+      const a = same('lift'), b = same('dip'), up = ms.reduce((s, m) => s + m.lift, 0) / n, still = most('lift') <= LIM.lift, sink = ms.filter(m => m.dip <= -LIM.dip).length > n / 2, cm = Math.abs(r0(up)), sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+      add(a && b, n === 1 ? '手肘高度' : !a || !b ? '手肘高度不太一樣' : still && !sink ? '手肘位置很固定' : '手肘高度一致', [
+        ...!a ? [tr('前揮時手肘的高度變化：{0}。', ms.map((m, i) => tr('第 {0} 鏢 {1} 公分', i + 1, sign(r0(m.lift)))).join(tr('、'))), tr('可以檢查上臂和肩膀是不是每次都一樣動。')] : still ? [tr('前揮時，手肘高度變化在 2 公分以內。')] : [tr(up > 0 ? '前揮時，手肘抬高約 {0} 公分。' : '前揮時，手肘降低約 {0} 公分。', cm), alike, tr(up > 0 ? '抬高不一定是錯，重點是每次都一樣。' : '有移動不一定是錯，重點是每次都一樣。')],
+        !b ? tr('回拉時手肘的高度最多差約 {0} 公分，可以檢查上臂是不是每次都停在同一個高度。', up1(d.dip)) : sink && tr('回拉時手肘往下沉約 {0} 公分，可以檢查上臂是不是跟著掉下來。', Math.abs(r0(ms.reduce((s, m) => s + m.dip, 0) / n)))
+      ], !a || !b ? tr('每一鏢最多差約 {0} 公分', up1(Math.max(d.lift, d.dip))) : still ? tr('變化在 2 公分以內') : tr(up > 0 ? '抬高約 {0} 公分' : '降低約 {0} 公分', cm));
     }
-    const sw = Math.max(...ms.map(m => Math.abs(m.sway))).toFixed(1);
-    add(sw <= 3, sw <= 3 ? '肩膀穩定' : '肩膀移動比較多', tr('架鏢到放鏢，肩膀前後移動最多約 {0} 公分。', sw), tr('前後移動最多約 {0} 公分', sw));
-    const el = Math.max(...ms.map(m => Math.abs(m.elbowUp))).toFixed(1);
-    add(true, '手肘高度', tr('前揮到放鏢，手肘高度變化最多約 {0} 公分。', el), tr('前揮時變化最多約 {0} 公分', el));
+    if (n > 1) {
+      if (!bad.length && !confirmed) add(false, '放鏢點還沒確認', [tr('自動抓的放鏢點可能差幾格，角度會差 10° 以上。每一鏢都確認後，才會比較放鏢角度和位置。')], tr('放鏢角度僅供參考'));
+      if (bad.length === n) add(false, '放鏢角度只能粗看', [tr('這支影片在放鏢時，一格就差約 {0}°。想比較放鏢點，請用慢動作拍。', rough)], tr('一格就差約 {0}°，請用慢動作拍', rough));
+      else if (bad.length) { const l = bad.map(i => dpf[i - 1]), a = Math.min(...l), b = Math.max(...l), who = bad.join(tr('、')), deg = a === b ? a : a + tr('～') + b; add(false, '放鏢角度只能粗看', [tr('第 {0} 鏢在放鏢時，一格就差約 {1}°。想比較放鏢點，每一鏢都要用慢動作拍。', who, deg)], tr('第 {0} 鏢一格就差約 {1}°', who, deg)); }
+      if (sure) { const ok = same('rel') && same('pos'); add(ok, ok ? '放鏢一致' : '放鏢不太一樣', [tr('{0}放鏢時，手肘角度相差 {1}°，手腕位置最多差約 {2} 公分。', names, d.rel, up1(d.pos)), !ok && tr('可以檢查每次是不是在同一個位置放開。')], tr('角度差 {0}°，手腕差約 {1} 公分', d.rel, up1(d.pos))); }
+    }
+    { const sw = up1(most('sway')), ok = same('sway'), calm = most('sway') <= LIM.sway; add(ok && (calm || n > 1), !ok ? '肩膀移動不太一樣' : calm ? '肩膀穩定' : n > 1 ? '肩膀移動的幅度一致' : '肩膀移動比較多', [tr('架鏢到放鏢，肩膀前後移動最多約 {0} 公分。', sw), ...!ok ? [tr('每一鏢移動的距離最多差約 {0} 公分。', up1(d.sway)), tr('可以檢查出手時身體有沒有往前衝。')] : calm ? [] : [alike, tr('有移動不一定是錯，重點是每次都一樣。')]], tr('前後移動最多約 {0} 公分', sw)); }
     return out;
   }
-  // 重心的說明。只寫位置和數字，不說好壞：查過的飛鏢研究沒有寫重心移動多少會影響準度
+  // 重心的說明。不說移動多少算好壞（查過的飛鏢研究沒有寫），只看每一鏢是不是一樣，不一樣時說可以檢查哪裡
   const SPOT = { front: '前腳', mid: '兩腳中間', rear: '後腳' };
   function balance(ms) {
     const cs = ms.map(m => m.com), n = cs.length, names = tr(n === 3 ? '三鏢' : '兩鏢'), out = [], add = (h, t) => out.push({ h: tr(h), t }), one = cs.every(c => c.spot === cs[0].spot), spot = c => tr(SPOT[c.spot]);
@@ -298,8 +320,8 @@ const Darts = (() => {
     else if (cs.some(c => c.spot === 'close')) add('瞄準時的重心', tr('兩腳前後靠得很近，分不出在前腳還是後腳。'));
     else add('瞄準時的重心', one ? (n > 1 ? tr('{0}都落在{1}。', names, spot(cs[0])) : tr('落在{0}。', spot(cs[0]))) : cs.map((c, i) => tr('第 {0} 鏢落在{1}。', i + 1, spot(c))).join(''));
     const far = cs.reduce((a, c) => Math.abs(c.move) > Math.abs(a.move) ? c : a), d = r0(Math.abs(far.move)); // 小於 1 公分的移動量不出來
-    add('架鏢到放鏢的移動', d < 2 ? tr('約 1 公分以內，等於沒動。') : tr(far.move > 0 ? '最多往前約 {0} 公分。' : '最多往後約 {0} 公分。', d));
-    if (n > 1) { const g = r0(range(cs.map(c => c.set.x)) * median(ms.map(m => m.cm))); add('每一鏢的重心位置', g < 2 ? tr('瞄準時，{0}相差約 1 公分以內。', names) : tr('瞄準時，{0}最多相差約 {1} 公分。', names, g)); }
+    const gap = r0(range(cs.map(c => c.move))); add('架鏢到放鏢的移動', d < 2 ? tr('約 1 公分以內，等於沒動。') : glue(tr(far.move > 0 ? '最多往前約 {0} 公分。' : '最多往後約 {0} 公分。', d), n < 2 ? '' : gap < 2 ? tr('每一鏢都差不多。') : tr('每一鏢移動的距離最多差約 {0} 公分。', gap), tr('有移動不一定是錯，重點是每次都一樣。')));
+    if (n > 1) { const g = r0(range(cs.map(c => c.set.x)) * median(ms.map(m => m.cm))); add('每一鏢的重心位置', g < 2 ? tr('瞄準時，{0}相差約 1 公分以內。', names) : glue(tr('瞄準時，{0}最多相差約 {1} 公分。', names, g), tr('可以檢查每次站的位置是不是一樣。'))); }
     return out;
   }
   // ── 和標準動作比 ──
@@ -357,5 +379,5 @@ const Darts = (() => {
   }
   // 選標準動作時先選哪一鏢：放鏢時一格差最少的（慢動作）。差不多就用第一鏢
   function clearest(ths) { const d = ths.map(t => r0(measure(t).dpf)), i = d.indexOf(Math.min(...d)); return d[0] > FINE && d[i] < 0.75 * d[0] ? i : 0; }
-  return { ARM, DRAWN, FEET, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, centre, feetIn, stance, makeThrow, SEEN, settle, measure, comments, balance, ERR, PER, progress, curve, pose, versus, versusNotes, FINE, COARSE, stretch, quality, clearest };
+  return { ARM, DRAWN, FEET, dist, median, angle, armAngle, findThrows, fineTimes, frameTime, body, fits, box, trust, centre, feetIn, stance, makeThrow, SEEN, settle, measure, spread, verdict, comments, balance, ERR, PER, progress, curve, pose, versus, versusNotes, FINE, COARSE, stretch, quality, clearest };
 })();

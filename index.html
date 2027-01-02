@@ -53,6 +53,8 @@ td{font-size:20px;font-weight:600}td:first-child{font-size:17px}
 .notes{list-style:none;padding:0;margin:14px 0}.notes li{padding:12px 0 12px 34px;border-bottom:1px solid var(--line);position:relative}
 .notes li::before{content:"✓";position:absolute;left:4px;color:var(--mint);font-weight:700}.notes li.w::before{content:"!";color:var(--gold);left:9px}
 .notes li.n::before{content:"・";color:var(--dim);left:0}.notes b{display:block}
+/* 最上面的重點：先看哪一項，再對照落點 */
+.sum{background:var(--panel);border-radius:14px;padding:14px 16px;margin:16px 0 6px}.sum h3{margin:0 0 4px;color:var(--gold);font-size:20px}.sum p{margin:0}.sum ul{list-style:none;padding:0;margin:4px 0 0}.sum li{padding:4px 0 4px 18px;position:relative}.sum li::before{content:"・";position:absolute;left:-2px;color:var(--gold)}.sum .dim{margin-top:6px}
 .seen{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:20px}.seen span{flex:1 1 210px;font-weight:600}.seen button{padding:8px 14px}.seen~h2:first-of-type{margin-top:16px}#handMsg{margin:8px 0 0}
 a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--panel);color:var(--ink)}
 @media (max-height:600px) and (max-width:500px){main{padding-top:12px}.ext{margin:8px 0 10px;padding:6px 14px}svg.scene{max-width:230px;margin:4px auto}.pick{min-height:56px}}
@@ -77,7 +79,7 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <body><main>
 <div class="top"><span class="brand">MILU DARTS LAB</span><span id="users" hidden></span></div>
 <div class="ext"><b>請用 Safari 或 Chrome 開啟</b><span id="inapp" hidden>你現在是在 App 內建的瀏覽器裡，可能無法分析或下載。請從選單改用瀏覽器開啟。</span></div>
-<h1>飛鏢出手動作分析<span class="ver"> V 0.07</span></h1>
+<h1>飛鏢出手動作分析<span class="ver"> V 0.08</span></h1>
 <p class="dim">選一段側面錄影，標出手肘角度和手腕軌跡，比較三鏢有多一致。測試版，結果請當參考。</p>
 <noscript><p class="warn">這個網頁需要開啟 JavaScript 才能分析。</p></noscript>
 
@@ -160,8 +162,10 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <p class="dim" id="toStdMsg" aria-live="polite" hidden></p>
 <h2 id="result">手肘角度（估算）</h2>
 <table><thead><tr><th scope="col">第幾鏢</th><th scope="col">架鏢</th><th scope="col">回拉</th><th scope="col">放鏢</th></tr></thead><tbody id="tbl"></tbody></table>
+<div class="sum" id="sum" hidden></div>
 <ul class="notes" id="notes"></ul>
 <p class="dim"><small>用單一側面影片推算。角度可能有幾度誤差，公分數以前臂長 25 公分換算，只適合自己和自己比較。</small></p>
+<p class="dim"><small>三鏢只是一次的情形，多拍幾次都這樣，再決定要不要調整。手肘高度看的是手肘伸到 110° 時，比回拉最深時高多少。</small></p>
 <div id="vs" hidden>
 <h2>和標準動作比較</h2>
 <canvas id="vsC" role="img" aria-label="標準動作和每一鏢的手臂疊在一起，下面是手肘角度的變化，說明寫在下面" width="720" height="760"></canvas>
@@ -208,5 +212,5 @@ html.tr main{visibility:hidden}:lang(ja) body,body:lang(ja){font-family:-apple-s
 <div class="lang" id="lang" role="group" aria-label="語言"></div>
 <p class="dim" style="margin-top:28px"><small>咪路老師的飛鏢記錄・測試版。遇到問題或抓得不準，歡迎留言告訴我手機型號和拍攝方式。</small><br><a href="https://www.youtube.com/channel/UCEMQVrTgcegbUx9u8Wmeumw" style="color:var(--mint);display:inline-block;padding:10px 0">到 YouTube 頻道留言</a></p>
 </main>
-<script src="lang.js?v=5"></script><script src="analyze.js?v=11"></script><script src="flight.js?v=2"></script><script src="draw.js?v=11"></script><script src="app.js?v=16"></script>
+<script src="lang.js?v=6"></script><script src="analyze.js?v=12"></script><script src="flight.js?v=2"></script><script src="draw.js?v=11"></script><script src="app.js?v=17"></script>
 </body></html>

@@ -267,6 +267,7 @@ function renderAll() {
   $('phases').innerHTML = Object.keys(PH).map(k => `<button class="tab" aria-pressed="${k === ph}" data-k="${k}">${T(PH[k])}<b>${Math.round(ms[cur].ang[k])}°</b></button>`).join('');
   $('scrub').max = th.frames.length - 1; $('scrub').value = th.idx[ph]; $('del').disabled = S.throws.length < 2;
   $('tbl').innerHTML = ms.map((m, i) => `<tr><td style="--c:${Draw.COL[i]}"><i class="dot"></i>${Draw.nth(i)}</td>${['set', 'tb', 'rel'].map(k => `<td>${Math.round(m.ang[k])}°</td>`).join('')}</tr>`).join('');
+  const v = Darts.verdict(ms, all); $('sum').hidden = !v; $('sum').innerHTML = v ? `<h3>${v.h}</h3><p>${v.t}</p>${v.list.length ? `<ul>${v.list.map(([a, b]) => `<li><b>${a}${T('：')}</b>${b}</li>`).join('')}</ul>` : ''}${v.miss ? `<p class="dim">${v.miss}</p>` : ''}` : '';
   $('notes').innerHTML = list(notes);
   const [lo, hi] = limits(), at = th.idx[ph]; $('prev').disabled = at <= lo; $('next').disabled = at >= hi;
   $('pos').textContent = T('第 {0} 格，共 {1} 格。', at + 1, th.frames.length) + (at >= hi && ph !== 'rel' ? T('再往後要先調{0}。', T(PH[ph === 'set' ? 'tb' : 'rel'])) : at >= hi ? T('已經是最後一格。') : at <= lo && ph !== 'set' ? T('再往前要先調{0}。', T(PH[ph === 'rel' ? 'tb' : 'set'])) : '');
